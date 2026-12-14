@@ -1,3 +1,4 @@
+/* V287: high-contrast city labels, adjustable weight and major-city size, native-resolution panel exports. V286 station observations preserved. */
 /* V286: adjustable surface station appearance, full MSLP, screen-right wind feathers, measured station/city collision avoidance. */
 /* V283: independent geographic boundary styling, DSS city display, city appearance and priority names. */
 /* V282: normalize named and short-hex default contour colors so MSLP and heights expose their color controls. V281 single-color restriction and V280 front geometry retained. */
@@ -578,7 +579,7 @@ const __MP_CHILD = __MP_PARAMS.get("mpchild") === "1";
 /* V118: A definite marker for checking whether the latest GitHub Pages asset
  * loaded in BOTH the host and the map iframe (which loads this script again).
  * Inspect in DevTools: window.__SPCOA_VIEWER_BUILD  */
-const SPCOA_VIEWER_BUILD = "V286"; // Clean, adjustable surface station models
+const SPCOA_VIEWER_BUILD = "V287"; // High-contrast city labels and crisp panel exports
 window.__SPCOA_VIEWER_BUILD = SPCOA_VIEWER_BUILD;
 console.info(`[SPCOA] ${SPCOA_VIEWER_BUILD} app.js loaded — ${__MP_CHILD ? "map iframe" : "multi-panel host"}`);
 
@@ -796,7 +797,8 @@ function installSpcoaCityControls() {
 const SPCOA_V283_KEY = "spcoa_map_appearance_v283";
 const SPCOA_V283_DEFAULTS = Object.freeze({countyWidth:.75,stateWidth:1.75,cwaWidth:2,
     countyColor:"#2d2d2d",stateColor:"#000000",cityMode:"analysis",cityScale:1,
-    cityColor:"#fafafa",cityHaloColor:"#0f172a",cityHalo:3,cityDots:"auto",priority:""});
+    cityColor:"#ffffff",cityHaloColor:"#111827",cityHalo:4,cityDots:"auto",priority:"",
+    cityContrast:"auto",cityWeight:"800",cityMajorScale:1.10});
 const SPCOA_V283_FIELDS = Object.freeze([
     ["countyWidth","County width","range",.25,5,.25],
     ["countyColor","County color","color"],
@@ -805,6 +807,9 @@ const SPCOA_V283_FIELDS = Object.freeze([
     ["cwaWidth","CWA width","range",.25,5,.25],
     ["cityMode","City display","select",[["analysis","Analysis"],["dss","DSS / Partner graphics"],["priority","Priority cities only"]]],
     ["cityScale","Label size","range",.75,1.75,.05],
+    ["cityContrast","High contrast","select",[["auto","Auto (radar / satellite)"],["always","Always"],["custom","Custom colors"]]],
+    ["cityWeight","Font weight","select",[["400","Regular"],["600","Semibold"],["700","Bold"],["800","Extra bold"],["900","Black"]]],
+    ["cityMajorScale","Major city size","range",1,1.5,.05],
     ["cityColor","Label color","color"],
     ["cityHaloColor","Halo color","color"],
     ["cityHalo","Halo width","range",0,6,.5],
@@ -831,7 +836,7 @@ function spcoaV283UpdateReadouts(root=document){
     for(const [key,,kind] of SPCOA_V283_FIELDS){
         if(kind!=="range")continue;
         const el=root.getElementById(spcoaV283Id(key)),out=root.getElementById(spcoaV283Id(key)+"-value");
-        if(el&&out)out.textContent=Number(el.value).toFixed(2).replace(/0+$/,'').replace(/\.$/,'')+(key==="cityScale"?"×":" px");
+        if(el&&out)out.textContent=Number(el.value).toFixed(2).replace(/0+$/,'').replace(/\.$/,'')+(["cityScale","cityMajorScale"].includes(key)?"×":" px");
     }
 }
 function installSpcoaV283Appearance(){
@@ -855,6 +860,7 @@ function installSpcoaV283Appearance(){
         if(kind==="range"){const out=document.createElement("span");out.id=input.id+"-value";out.style.minWidth="40px";row.append(out);}
         target.append(row);
     }
+    const contrastHint=document.createElement("div");contrastHint.style.cssText="margin-top:5px;color:#9eb4c2;font-size:10px;";contrastHint.textContent="High contrast uses white labels with a dark outline at least 4.5 px wide when active. Choose Custom colors to use your own colors and halo width on every background.";options.append(contrastHint);
     const hint=document.createElement("div");hint.style.cssText="margin-top:5px;color:#9eb4c2;font-size:10px;";hint.textContent="Separate priority names with semicolons. Add a state abbreviation to disambiguate (e.g. Arthur NE). Priority names are still subject to map bounds and collisions.";options.append(hint);
     if(!document.getElementById("city-cwa-filter")){
         const row=document.createElement("label");row.style.cssText="display:flex;align-items:center;gap:5px;margin-top:6px;";row.textContent="City area";
@@ -10710,12 +10716,13 @@ contourCanvas.style.zIndex =
 geographyCanvas.style.zIndex =
     "5";
 
-// Same numeric z-index as vectors but later in the DOM: city names are above
-// barbs while contour labels (z=9) and annotationCanvas (z=10) stay above cities.
-cityLabelCanvas.style.zIndex = "7";
+// V287: city names sit above weather contour labels and station plots,
+// but below hand-drawn annotations. Enforce DOM order within z=9.
+cityLabelCanvas.style.zIndex = "9";
+contourLabelCanvas.insertAdjacentElement("afterend",cityLabelCanvas);
 
-// Draw all contour numbers (including heights and MSLP) above barbs,
-// CWA/state/county boundaries and cities, but below map annotations.
+// Draw contour numbers above barbs and geographic boundaries,
+// but below the V287 city labels and map annotations.
 // Keep annotations and legend (z=10) and cursor (z=16) above these labels.
 contourLabelCanvas.style.zIndex =
     "9";
@@ -12551,6 +12558,7 @@ let spcoaLastWhiteFillMode =
 
 let spcoaBasemapApplyPending = false;
 function spcoaApplyMapBackground() {
+    spcoaV287RefreshCityContrast();
     const style = map.getStyle();
     if (!style?.layers?.length) {
         // Listen for style availability, not map 'idle': idle can be delayed by
@@ -13310,6 +13318,7 @@ async function spcoaGoesWaitForMapTiles(timeoutMs=12000) {
 window.addEventListener("spcoa-goes-settings-changed",event=>{
     spcoaSyncGoesControls();
     spcoaGoesSchedule(50);
+    spcoaV287RefreshCityContrast();
     const oldUnderlay=Boolean(event.detail?.wasUnderlay);
     if(oldUnderlay!==spcoaHasSatelliteUnderlay()) {
         spcoaLastWhiteFillMode=spcoaHasSatelliteUnderlay();
@@ -15313,6 +15322,7 @@ window.addEventListener("spcoa-radar-settings-changed",()=>{
        (!spcoaReadRadarPrefs().enabled || spcoaReadRadarPrefs().mode!==spcoaRadarPlayback.mode))
         spcoaRadarPlaybackStop(true);
     spcoaSyncRadarControls();spcoaRadarSchedule(50);
+    spcoaV287RefreshCityContrast();
     if(spcoaRadarPlayback.active)spcoaRadarTopSchedule(60);
     spcoaRadarPublishAutoState();
 });
@@ -15325,6 +15335,7 @@ window.addEventListener("storage",event=>{
         spcoaRadarOverride=null;
         if(spcoaRadarPlayback.active && (!spcoaReadRadarPrefs().enabled||spcoaReadRadarPrefs().mode!==spcoaRadarPlayback.mode))spcoaRadarPlaybackStop(true);
         spcoaSyncRadarControls();spcoaRadarSchedule();
+        spcoaV287RefreshCityContrast();
         if(spcoaRadarPlayback.active)spcoaRadarTopSchedule(60);
     }
 });
@@ -23564,15 +23575,53 @@ function spcoaCityFontSize(feature, zoom) {
     if(p<=50000)return spcoaCityInterpolate(p,25000,21,50000,24);
     return spcoaCityInterpolate(p,50000,24,200000,29);
 }
-function getCityFont(feature, zoom) {
-    // V166: Keep the reference site's population-based hierarchy and zoom
-    // thresholds, but reduce displayed labels by 40% for SPCOA map readability.
-    const referencePixels = spcoaCityFontSize(feature, zoom);
-    let compactPixels = Math.max(9, Math.min(18, referencePixels * 0.60));
-    if(spcoaV283Appearance.cityMode!=="analysis")compactPixels=Math.max(10,Math.min(16,compactPixels));
-    if(spcoaV283PriorityMatch(feature,spcoaV283Priority))compactPixels=Math.max(12,compactPixels);
-    compactPixels*=spcoaV283Appearance.cityScale;
-    return `700 ${compactPixels.toFixed(2)}px "Noto Sans", "Segoe UI", Arial, sans-serif`;
+// V287: per-panel imagery selection determines automatic contrast. Custom
+// colors remain stored and are restored whenever automatic contrast is inactive.
+function spcoaV287CityStyle(prefs=spcoaV283Appearance, imagery=spcoaV287CityImagery()) {
+    const high=prefs.cityContrast==="always" || (prefs.cityContrast==="auto" && imagery);
+    return {...prefs, high, cityColor:high?"#ffffff":prefs.cityColor,
+        cityHaloColor:high?"#111827":prefs.cityHaloColor,
+        cityHalo:high?Math.max(4.5,prefs.cityHalo):prefs.cityHalo};
+}
+function spcoaV287RefreshCityContrast(){
+    requestAnimationFrame(()=>{if(citiesEnabled && spcoaV283Appearance.cityContrast==="auto")renderCities();});
+}
+function spcoaV287CityImagery(){
+    const radar=spcoaReadRadarPrefs(),goes=spcoaReadGoesPrefs();
+    return (radar.enabled && radar.opacity>0) || (goes.product!=="off" && goes.opacity>0) ||
+        spcoaReadMapBackground()===SPCOA_BASEMAP_SATELLITE;
+}
+function getCityFont(feature, zoom, prefs=spcoaV287CityStyle()) {
+    const pop=spcoaReferenceCityPopulation(feature);
+    const major=pop>=50000 || spcoaCityActiveOffice(feature);
+    const priority=spcoaV283PriorityMatch(feature,spcoaV283Priority);
+    const referencePixels=spcoaCityFontSize(feature,zoom);
+    let pixels=Math.max(11,Math.min(18,referencePixels*.70));
+    if(prefs.cityMode!=="analysis")pixels=Math.max(11,Math.min(17,pixels));
+    if(priority)pixels=Math.max(13,pixels);
+    if(major)pixels*=prefs.cityMajorScale;
+    if(prefs.high)pixels*=1.05;
+    return `${prefs.cityWeight} ${(pixels*prefs.cityScale).toFixed(2)}px "Noto Sans", "Segoe UI", Arial, sans-serif`;
+}
+// One layout, two drawing targets. Export reuses the exact visible city
+// positions and font, painting vector text directly instead of scaling pixels.
+function spcoaV287PaintCity(ctx,c){
+    ctx.font=c.font;
+    ctx.textAlign="center";ctx.textBaseline="middle";ctx.lineJoin="round";
+    if(c.dots){
+        ctx.beginPath();ctx.arc(c.px,c.py,c.radius,0,Math.PI*2);
+        ctx.fillStyle=c.color;ctx.fill();ctx.strokeStyle=c.haloColor;ctx.lineWidth=1.5;ctx.stroke();
+    }
+    ctx.lineWidth=Math.max(.1,c.halo);ctx.strokeStyle=c.haloColor;ctx.fillStyle=c.color;
+    if(c.halo>0)ctx.strokeText(c.name,c.x,c.y);
+    ctx.fillText(c.name,c.x,c.y);
+}
+function spcoaV287ExportCities(ctx,outW,mapH,mapY){
+    const frame=spcoaV287CityFrame;
+    if(!citiesEnabled||!frame.width||!frame.height||!frame.labels.length)return;
+    ctx.save();ctx.translate(0,mapY);ctx.scale(outW/frame.width,mapH/frame.height);
+    for(const label of frame.labels)spcoaV287PaintCity(ctx,label);
+    ctx.restore();
 }
 
 /* =========================================================================================
@@ -23623,6 +23672,7 @@ function getCityLabelBox(ctx, name, point) {
    ========================================================================================= */
 
 function renderCities() {
+    spcoaV287CityFrame={width:0,height:0,labels:[]};
     spcoaVisibleCityLabelBoxes = [];
     prepareContext(cityLabelCanvas, cityLabelCtx);
     const status = document.getElementById("city-count-label");
@@ -23639,6 +23689,8 @@ function renderCities() {
     const viewport=mapWrapper.getBoundingClientRect();
     const width=viewport.width, height=viewport.height;
     if(width<1||height<1)return;
+    const prefs=spcoaV287CityStyle();
+    spcoaV287CityFrame={width,height,labels:[]};
     // SPCOA renders its weather data in canvases above the base MapLibre canvas.
     // Draw city text in a dedicated top canvas so it remains visible over fills
     // and is preserved in combined PNG and video exports.
@@ -23690,10 +23742,9 @@ function renderCities() {
         if(!name)continue;
         const position=map.project(f.geometry.coordinates);
         if(!Number.isFinite(position.x)||!Number.isFinite(position.y))continue;
-        cityLabelCtx.font=getCityFont(f,zoom);
+        cityLabelCtx.font=getCityFont(f,zoom,prefs);
         const fontSize=Number(/([\d.]+)px/.exec(cityLabelCtx.font)?.[1])||11;
         const w=cityLabelCtx.measureText(name).width;
-        const prefs=spcoaV283Appearance;
         const dots=prefs.cityDots==="on"||(prefs.cityDots==="auto"&&prefs.cityMode!=="analysis");
         const radius=Math.max(2,Math.min(4,2.5*prefs.cityScale));
         const pad=Math.max(4,prefs.cityHalo/2+2);
@@ -23708,12 +23759,10 @@ function renderCities() {
             chosen={x,y,box};break;
         }
         if(!chosen)continue;
-        if(dots){cityLabelCtx.beginPath();cityLabelCtx.arc(position.x,position.y,radius,0,Math.PI*2);cityLabelCtx.fillStyle=prefs.cityColor;cityLabelCtx.fill();cityLabelCtx.strokeStyle=prefs.cityHaloColor;cityLabelCtx.lineWidth=1.5;cityLabelCtx.stroke();}
-        cityLabelCtx.lineWidth=Math.max(.1,prefs.cityHalo);
-        cityLabelCtx.strokeStyle=prefs.cityHaloColor;
-        cityLabelCtx.fillStyle=prefs.cityColor;
-        if(prefs.cityHalo>0)cityLabelCtx.strokeText(name,chosen.x,chosen.y);
-        cityLabelCtx.fillText(name,chosen.x,chosen.y);
+        const label={name,font:cityLabelCtx.font,x:chosen.x,y:chosen.y,px:position.x,py:position.y,
+            dots,radius,color:prefs.cityColor,haloColor:prefs.cityHaloColor,halo:prefs.cityHalo};
+        spcoaV287PaintCity(cityLabelCtx,label);
+        spcoaV287CityFrame.labels.push(label);
         reserve(chosen.box);
     }
     cityLabelCtx.restore();
@@ -23761,6 +23810,7 @@ const SPCOA_STATE_ABBREVIATIONS = Object.freeze({
 const SPCOA_ROAD_LABEL_MIN_ZOOM = Object.freeze({interstate:7.4,us:8.05,state:8.85});
 const SPCOA_ROAD_LINE_MIN_ZOOM = Object.freeze({interstate:3,us:4.25,state:5.25});
 let spcoaVisibleCityLabelBoxes = [];
+let spcoaV287CityFrame={width:0,height:0,labels:[]};
 
 function spcoaDrawRoads(ctx) {
     if (!spcoaRoads.length || ![spcoaRoadPrefs.interstate,spcoaRoadPrefs.us,
@@ -28768,10 +28818,11 @@ async function spcoaDrawExportMapLayers(ctx, outW, mapH, mapY = 0, options = {})
         // V197 export order matches the live CSS stack: geography below
         // numerical contours, including when saving PNG/MP4 radar animations.
         geographyCanvas, contourCanvas, vectorCanvas,
-        cityLabelCanvas, hodographCanvas, stationObsCanvas,
-        contourLabelCanvas, annotationCanvas
+        hodographCanvas, stationObsCanvas,
+        contourLabelCanvas, cityLabelCanvas, annotationCanvas
     ].filter(Boolean);
     for (const layer of layers) {
+        if(layer===cityLabelCanvas){spcoaV287ExportCities(ctx,outW,mapH,mapY);continue;}
         if(layer===spcoaRadarAboveFillCanvas || layer===spcoaPolarCanvas){
             ctx.save();ctx.globalAlpha=spcoaReadRadarPrefs().opacity/100;
         }
