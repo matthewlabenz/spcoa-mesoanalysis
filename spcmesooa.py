@@ -1,3 +1,4 @@
+# V291: add derived SHERBE contour-only product; existing run modes retained.
 # SPCOA / SFCOA-HRRR MESOANALYSIS TILE GENERATOR
 # COMPLETE GOOGLE COLAB BACKEND
 # STP 0–500 m SRH now supports fill + independent contour display.
@@ -3418,6 +3419,22 @@ for _key, _km in SPC_EXISTING_COMPOSITE_SMOOTHING_KM.items():
     _product["composite_key"] = _key
     _product["composite_contour"] = True
 
+# V291: SHERBE (Sherburn and Parker 2014). No new source download or filled product.
+CONTOUR_PRODUCTS['sherbe_contours'] = {
+    'variable': 'derived_sherbe',
+    'source_variables': ['effective_shear_u', 'effective_shear_v',
+                         'lapse_rate_0_3km', 'lapse_rate_700_500hPa'],
+    'derived_type': 'sherbe', 'composite_key': 'sherbe_contours',
+    'name': 'SHERBE (Effective Shear)', 'short_name': 'SHERBE',
+    'units': '', 'source_units': '1', 'scale': 0.01, 'offset': 0.0,
+    'conversion': 'identity', 'contour_interval': 0.25,
+    'contour_levels': None, 'contour_anchor': 0.5,
+    'contour_minimum': 0.5, 'contour_maximum': None,
+    'contour_color': '#d23b20', 'contour_color_scheme': 'fixed',
+    'contour_labels': True, 'contour_label_color': None,
+    'composite_smoothing_km': 12.0, 'composite_contour': True,
+}
+
 SPC_ALL_COMPOSITE_CONTOUR_KEYS = tuple(SPC_SIX_COMPOSITE_NAMES) + tuple(
     SPC_EXISTING_COMPOSITE_SMOOTHING_KM
 )
@@ -3522,11 +3539,12 @@ CONTOUR_PRODUCTS['dcape'].pop('smoothing_sigma', None)
 SPC_ALL_CONTOUR_PREVIEW_KEYS = (
     *SPC_ALL_COMPOSITE_CONTOUR_KEYS,
     *SPC_EXTRA_CONTOUR_SMOOTHING_KM,
+    "sherbe_contours",
 )
-# 11 composite contours + 6 additional contours = 17.
+# 17 existing contour products + SHERBE = 18.
 # Effective-Layer SRH contour overlay was intentionally removed.
-assert len(SPC_ALL_CONTOUR_PREVIEW_KEYS) == 17, (
-    f"Expected 17 contour preview products, got {len(SPC_ALL_CONTOUR_PREVIEW_KEYS)}: "
+assert len(SPC_ALL_CONTOUR_PREVIEW_KEYS) == 18, (
+    f"Expected 18 contour preview products, got {len(SPC_ALL_CONTOUR_PREVIEW_KEYS)}: "
     f"{SPC_ALL_CONTOUR_PREVIEW_KEYS}"
 )
 assert len(set(SPC_ALL_CONTOUR_PREVIEW_KEYS)) == len(SPC_ALL_CONTOUR_PREVIEW_KEYS)
@@ -6608,6 +6626,34 @@ def smooth_spc_composite_for_contours(value, smoothing_km, spacing_km):
 
 _SPC_SMOOTHED_COMPOSITE_CACHE = {}
 
+def calculate_sherbe(u, v, lapse03, lapse75):
+    """SHERBE = (EBWD/27)*(LR03/5.2)*(LR75/5.6).
+
+    Inputs: native m/s wind differences and K/km lapse rates.
+    Preserve missing data; set nonpositive lapse-rate contributions to zero
+    so stable layers cannot generate positive severe-environment scores.
+    """
+    u, v, lapse03, lapse75 = (np.asarray(a, dtype=np.float32)
+                              for a in (u, v, lapse03, lapse75))
+    if not (u.shape == v.shape == lapse03.shape == lapse75.shape):
+        raise ValueError('SHERBE source grids must have identical shapes')
+    valid = np.isfinite(u) & np.isfinite(v) & np.isfinite(lapse03) & np.isfinite(lapse75)
+    result = (np.hypot(u, v) / 27.0 * np.maximum(lapse03, 0.0) / 5.2
+              * np.maximum(lapse75, 0.0) / 5.6)
+    return np.where(valid, result, np.nan).astype(np.float32)
+
+
+def calculate_native_sherbe(ds, product):
+    fields = product['source_variables']
+    for i, name in enumerate(fields):
+        units = str(ds[name].attrs.get('units', '')).strip().lower()
+        normalized = units.replace(' ', '').replace('**', '').replace('^', '').replace('°', '')
+        allowed = ('ms-1', 'm/s', 'm.s-1') if i < 2 else ('kkm-1', 'k/km', 'ckm-1', 'c/km', 'k.km-1', 'c.km-1', 'degckm-1', 'degc/km')
+        if units and normalized not in allowed:
+            raise ValueError(f'SHERBE: unexpected units for {name}: {units!r}')
+    return calculate_sherbe(*(get_2d_field(ds, name) for name in fields))
+
+
 def get_composite_contour_data(ds, product):
     """Single cache of physically smoothed grid shared by preview and tiles."""
     name = product['composite_key']
@@ -6619,6 +6665,8 @@ def get_composite_contour_data(ds, product):
         return cached
     if product.get('derived_type') == 'spc_six_composite':
         raw = compute_six_spc_fields(ds)[name]
+    elif product.get('derived_type') == 'sherbe':
+        raw = calculate_native_sherbe(ds, product)
     elif name in SPC_EXISTING_COMPOSITE_SMOOTHING_KM or name in SPC_EXTRA_CONTOUR_SMOOTHING_KM:
         # Map site overlay keys to their ACTUAL native SFCOA variable names.
         # In particular, 'scp_right_contours' -> ds['scp'], never ds['scp_right'].
@@ -6628,6 +6676,9 @@ def get_composite_contour_data(ds, product):
     else:
         raise KeyError(f'Unrecognized SPC composite contour product: {name}')
     smoothed = smooth_spc_composite_for_contours(raw, smoothing_km, spacing_km)
+    if name == 'sherbe_contours':
+        # Do not invent a SHERBE value where a source ingredient was missing.
+        smoothed[~np.isfinite(raw)] = np.nan
     if name in SPC_CONTOUR_DIAGNOSTIC_KEYS:
         detail = SPC_CONTOUR_DIAGNOSTIC_CACHE.get(id(smoothed))
         if detail is not None:
@@ -6671,7 +6722,7 @@ def prepare_contour_fields(
         product
     ) in CONTOUR_PRODUCTS.items():
 
-        if (product.get('derived_type') == 'spc_six_composite'
+        if (product.get('derived_type') in ('spc_six_composite', 'sherbe')
                 or field_key in SPC_EXISTING_COMPOSITE_SMOOTHING_KM
                 or field_key in SPC_EXTRA_CONTOUR_SMOOTHING_KM):
             # Only SPC composite contour fields use physical-distance smoothing.
@@ -10368,7 +10419,13 @@ def preview_six_spc_composites(ds, run_id):
                        len(SPC_SIX_COMPOSITE_COLORS)-1)] for level in active]
             else:
                 cols=['#e65b1b' for level in active]
-            contour=ax.contour(gx,gy,arr,levels=active,colors=cols,linewidths=1.25)
+            if key == 'sherbe_contours':
+                cols = [prod['contour_color']] * len(active)
+                contour = ax.contour(gx, gy, arr, levels=active, colors=cols,
+                                     linewidths=[1.2 if v < 1 else 1.8 for v in active],
+                                     linestyles=['dashed' if v < 1 else 'solid' for v in active])
+            else:
+                contour=ax.contour(gx,gy,arr,levels=active,colors=cols,linewidths=1.25)
             kept, removed = filter_tiny_closed_preview_contours(
                 contour, minimum_area_km2=SPC_PREVIEW_MIN_CLOSED_LOOP_KM2
             )
@@ -10400,7 +10457,7 @@ def preview_six_spc_composites(ds, run_id):
 
 
 def verify_six_spc_composite_tiles(ds,run_id,analysis_time):
-    """18 tile positions × 17 contours + one fill; independent uint16 QC."""
+    """18 tile positions × 18 contours + one fill; independent uint16 QC."""
     from scipy.ndimage import map_coordinates as _mc
     dest=spc_local_output(run_id)
     source_crs, transformer, projection_metadata=build_source_projection(ds)
