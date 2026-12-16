@@ -1,3 +1,4 @@
+/* V290: optional Dark (Operational) solid charcoal basemap; adaptive default geography colors, existing radar palettes and V289 Graphics Studio preserved. */
 /* V289: optional map-focused Graphics Studio header, floating legends and takeaway; shared PNG/MP4 composer. */
 /* V288: zero-duration radar opacity transitions, atomic raster handoff, and population-first metropolitan city priority. */
 /* V287: high-contrast city labels, adjustable weight and major-city size, native-resolution panel exports. V286 station observations preserved. */
@@ -581,7 +582,7 @@ const __MP_CHILD = __MP_PARAMS.get("mpchild") === "1";
 /* V118: A definite marker for checking whether the latest GitHub Pages asset
  * loaded in BOTH the host and the map iframe (which loads this script again).
  * Inspect in DevTools: window.__SPCOA_VIEWER_BUILD  */
-const SPCOA_VIEWER_BUILD = "V289"; // Map-focused Graphics Studio; V288 radar and cities retained
+const SPCOA_VIEWER_BUILD = "V290"; // Optional dark operational basemap; V289 Graphics Studio retained
 window.__SPCOA_VIEWER_BUILD = SPCOA_VIEWER_BUILD;
 console.info(`[SPCOA] ${SPCOA_VIEWER_BUILD} app.js loaded — ${__MP_CHILD ? "map iframe" : "multi-panel host"}`);
 
@@ -809,7 +810,7 @@ const SPCOA_V283_FIELDS = Object.freeze([
     ["cwaWidth","CWA width","range",.25,5,.25],
     ["cityMode","City display","select",[["analysis","Analysis"],["dss","DSS / Partner graphics"],["priority","Priority cities only"]]],
     ["cityScale","Label size","range",.75,1.75,.05],
-    ["cityContrast","High contrast","select",[["auto","Auto (radar / satellite)"],["always","Always"],["custom","Custom colors"]]],
+    ["cityContrast","High contrast","select",[["auto","Auto (radar / satellite / dark)"],["always","Always"],["custom","Custom colors"]]],
     ["cityWeight","Font weight","select",[["400","Regular"],["600","Semibold"],["700","Bold"],["800","Extra bold"],["900","Black"]]],
     ["cityMajorScale","Major city size","range",1,1.5,.05],
     ["cityColor","Label color","color"],
@@ -1804,7 +1805,15 @@ spcoaInstallV227MoistureControls();
    ========================================================================================= */
 const SPCOA_BASEMAP_STORAGE_KEY = "spcoa_map_background_v1";
 const SPCOA_BASEMAP_PLAIN = "plain";
+const SPCOA_BASEMAP_DARK = "dark";
 const SPCOA_BASEMAP_SATELLITE = "satellite";
+const SPCOA_BASEMAP_CHOICES = Object.freeze([SPCOA_BASEMAP_PLAIN, SPCOA_BASEMAP_DARK, SPCOA_BASEMAP_SATELLITE]);
+const SPCOA_DARK_LAND_COLOR = "#353b42";
+function spcoaIsDarkBackground(){return spcoaReadMapBackground() === SPCOA_BASEMAP_DARK;}
+// Preserve saved custom colors; substitute only the original default color.
+function spcoaDarkDefaultColor(color, original, dark){
+    return spcoaIsDarkBackground() && String(color).toLowerCase()===String(original).toLowerCase() ? dark : color;
+}
 // V116: The host sends the actual selected mode to each iframe. A child may
 // otherwise read a stale/partitioned localStorage value and draw white neutral
 // bins even while the parent selector says Satellite.
@@ -1815,15 +1824,14 @@ const SPCOA_MAPBOX_PUBLIC_TOKEN = String(
 ).trim();
 
 function spcoaReadMapBackground() {
-    if (spcoaMapBackgroundOverride === SPCOA_BASEMAP_SATELLITE ||
-        spcoaMapBackgroundOverride === SPCOA_BASEMAP_PLAIN) {
+    if (SPCOA_BASEMAP_CHOICES.includes(spcoaMapBackgroundOverride)) {
         return spcoaMapBackgroundOverride;
     }
     try {
         const choice = localStorage.getItem(SPCOA_BASEMAP_STORAGE_KEY);
         // Preserve the previous satellite selection when upgrading from V24.
         if (choice === "satellite-streets") return SPCOA_BASEMAP_SATELLITE;
-        return [SPCOA_BASEMAP_PLAIN, SPCOA_BASEMAP_SATELLITE].includes(choice)
+        return SPCOA_BASEMAP_CHOICES.includes(choice)
             ? choice : SPCOA_BASEMAP_PLAIN;
     } catch (_) {
         return SPCOA_BASEMAP_PLAIN;
@@ -1855,12 +1863,13 @@ function spcoaInstallMapBackgroundSelector() {
     const select = document.createElement("select");
     select.id = "spcoa-map-background-select";
     select.setAttribute("aria-label", "Map background");
-    select.title = "Choose the original Plain background or satellite imagery without Mapbox roads or labels";
+    select.title = "Choose Plain, Dark (Operational), or satellite imagery. Dark uses existing geography and no extra map tiles.";
     select.style.cssText =
         "width:100%;min-width:0;padding:6px;border-radius:4px;" +
         "background:#173348;color:#fff;border:1px solid #47677b;font:12px Inter,Arial,sans-serif;";
     for (const [value, caption] of [
         [SPCOA_BASEMAP_PLAIN, "Plain (Original)"],
+        [SPCOA_BASEMAP_DARK, "Dark (Operational)"],
         [SPCOA_BASEMAP_SATELLITE, "Satellite (Imagery Only)"]
     ]) {
         const option = document.createElement("option");
@@ -1878,14 +1887,14 @@ function spcoaInstallMapBackgroundSelector() {
     select.addEventListener("change", () => {
         const choice = select.value;
         const token = String(window.SPCOA_MAPBOX_PUBLIC_TOKEN || SPCOA_MAPBOX_PUBLIC_TOKEN || "").trim();
-        if (choice !== SPCOA_BASEMAP_PLAIN && !/^pk\./.test(token)) {
+        if (choice === SPCOA_BASEMAP_SATELLITE && !/^pk\./.test(token)) {
             select.value = SPCOA_BASEMAP_PLAIN;
             help.textContent = "Satellite imagery needs a Mapbox public (pk.) token.";
             return;
         }
         help.textContent = choice === SPCOA_BASEMAP_SATELLITE
             ? "Loading satellite imagery..."
-            : "Original white background selected.";
+            : choice === SPCOA_BASEMAP_DARK ? "Dark operational background selected." : "Original white background selected.";
         try {
             localStorage.setItem(SPCOA_BASEMAP_STORAGE_KEY, choice);
         } catch (error) {
@@ -12608,7 +12617,7 @@ const map = new maplibregl.Map({
                 paint: {
 
                     "background-color":
-                        "#ffffff"
+                        spcoaIsDarkBackground() ? SPCOA_DARK_LAND_COLOR : "#ffffff"
 
                 }
 
@@ -12758,8 +12767,17 @@ function spcoaApplyMapBackground() {
     // Keep attribution clearly legible against white or satellite imagery.
     // It is plain text placed on the map, with no opaque credit box.
     map.getContainer().classList.toggle(
-        "spcoa-satellite-active", choice === SPCOA_BASEMAP_SATELLITE
+        "spcoa-satellite-active", choice === SPCOA_BASEMAP_SATELLITE || choice === SPCOA_BASEMAP_DARK
     );
+    if (map.getLayer("background")) {
+        const landColor = choice === SPCOA_BASEMAP_DARK ? SPCOA_DARK_LAND_COLOR : "#ffffff";
+        if (map.getPaintProperty("background", "background-color") !== landColor) {
+            map.setPaintProperty("background", "background-color-transition", {duration:0,delay:0});
+            map.setPaintProperty("background", "background-color", landColor);
+        }
+    }
+    // Apply geography contrast in the same panel and repaint for immediate exports.
+    requestAnimationFrame(()=>{renderGeography();requestSurfaceObsDraw();map.triggerRepaint();});
     const satelliteId = "spcoa-mapbox-satellite-basemap";
     let installed = true;
     if (choice === SPCOA_BASEMAP_SATELLITE) {
@@ -12776,6 +12794,8 @@ function spcoaApplyMapBackground() {
     spcoaSyncMapBackgroundSelector();
     if (choice === SPCOA_BASEMAP_PLAIN) {
         spcoaMapBackgroundMessage("Original white background selected.");
+    } else if (choice === SPCOA_BASEMAP_DARK) {
+        spcoaMapBackgroundMessage("Dark operational background selected. No additional map tiles needed.");
     } else if (installed) {
         spcoaMapBackgroundMessage("Loading satellite imagery...");
     }
@@ -12831,7 +12851,7 @@ window.addEventListener("message", event => {
     if (event.data.type === "spcoa-basemap-sync" && __MP_CHILD) {
         const requested = event.data.choice;
         const previous = spcoaReadMapBackground();
-        if (requested === SPCOA_BASEMAP_SATELLITE || requested === SPCOA_BASEMAP_PLAIN) {
+        if (SPCOA_BASEMAP_CHOICES.includes(requested)) {
             spcoaMapBackgroundOverride = requested;
             try { localStorage.setItem(SPCOA_BASEMAP_STORAGE_KEY, requested); } catch (_) {}
         }
@@ -23787,7 +23807,7 @@ function spcoaV287RefreshCityContrast(){
 function spcoaV287CityImagery(){
     const radar=spcoaReadRadarPrefs(),goes=spcoaReadGoesPrefs();
     return (radar.enabled && radar.opacity>0) || (goes.product!=="off" && goes.opacity>0) ||
-        spcoaReadMapBackground()===SPCOA_BASEMAP_SATELLITE;
+        spcoaReadMapBackground()===SPCOA_BASEMAP_SATELLITE || spcoaIsDarkBackground();
 }
 function getCityFont(feature, zoom, prefs=spcoaV287CityStyle()) {
     const pop=spcoaV288CityDisplayPopulation(feature);
@@ -24030,12 +24050,12 @@ function spcoaDrawRoads(ctx) {
         ctx.beginPath();
         for (const feature of subset) drawGeoJSONLine(feature.geometry, ctx);
         ctx.lineWidth = width * spcoaRoadPrefs.width + (klass === "interstate" ? 1.0 : .8);
-        ctx.strokeStyle = "rgba(12,21,30,.74)";
+        ctx.strokeStyle = spcoaIsDarkBackground() ? "rgba(228,235,242,.72)" : "rgba(12,21,30,.74)";
         ctx.stroke();
         ctx.beginPath();
         for (const feature of subset) drawGeoJSONLine(feature.geometry, ctx);
         ctx.lineWidth = width * spcoaRoadPrefs.width;
-        ctx.strokeStyle = color;
+        ctx.strokeStyle = spcoaDarkDefaultColor(color, SPCOA_ROADS_DEFAULTS[klass+"Color"], {interstate:"#4b91e2",us:"#b8aa90",state:"#aaa99f"}[klass]);
         ctx.stroke();
     }
     ctx.restore();
@@ -24309,7 +24329,7 @@ function renderGeography() {
 
         geographyCtx.beginPath();
 
-        geographyCtx.strokeStyle = spcoaV283Appearance.countyColor + "cc";
+        geographyCtx.strokeStyle = spcoaDarkDefaultColor(spcoaV283Appearance.countyColor, SPCOA_V283_DEFAULTS.countyColor, "#b9c2cb") + "cc";
         geographyCtx.lineWidth = spcoaV283Appearance.countyWidth;
 
         for (
@@ -24341,7 +24361,7 @@ function renderGeography() {
 
     geographyCtx.beginPath();
 
-    geographyCtx.strokeStyle = spcoaV283Appearance.stateColor;
+    geographyCtx.strokeStyle = spcoaDarkDefaultColor(spcoaV283Appearance.stateColor, SPCOA_V283_DEFAULTS.stateColor, "#f2f4f7");
     geographyCtx.lineWidth = spcoaV283Appearance.stateWidth;
 
     geographyCtx.lineJoin = "round";
@@ -24371,7 +24391,7 @@ function renderGeography() {
         geographyCtx.beginPath();
 
         geographyCtx.strokeStyle =
-            cwaBorderColor;
+            spcoaDarkDefaultColor(cwaBorderColor, "#6f42c1", "#b89af4");
 
         geographyCtx.lineWidth =
             cwaBorderWidth;
@@ -28765,7 +28785,7 @@ async function spcoaDrawExportMapBase(ctx, outW, mapH, mapY = 0, options = {}) {
         return;
     }
     if (spcoaReadMapBackground() !== SPCOA_BASEMAP_SATELLITE) {
-        const sourceCanvas = map.getCanvas();
+        const sourceCanvas = spcoaIsDarkBackground() ? await spcoaV265CaptureMapFramebuffer(outW,options.highResolution===true) : map.getCanvas();
         ctx.drawImage(sourceCanvas, 0, 0, sourceCanvas.width, sourceCanvas.height,
             0, mapY, outW, mapH);
         return;
