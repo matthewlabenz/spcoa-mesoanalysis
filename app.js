@@ -1,3 +1,4 @@
+/* V291: SHERBE derived contour overlay with 0.25 spacing, dashed 0.5/0.75, sigma 6, adjustable single color. */
 /* V290: optional Dark (Operational) solid charcoal basemap; adaptive default geography colors, existing radar palettes and V289 Graphics Studio preserved. */
 /* V289: optional map-focused Graphics Studio header, floating legends and takeaway; shared PNG/MP4 composer. */
 /* V288: zero-duration radar opacity transitions, atomic raster handoff, and population-first metropolitan city priority. */
@@ -582,7 +583,7 @@ const __MP_CHILD = __MP_PARAMS.get("mpchild") === "1";
 /* V118: A definite marker for checking whether the latest GitHub Pages asset
  * loaded in BOTH the host and the map iframe (which loads this script again).
  * Inspect in DevTools: window.__SPCOA_VIEWER_BUILD  */
-const SPCOA_VIEWER_BUILD = "V290"; // Optional dark operational basemap; V289 Graphics Studio retained
+const SPCOA_VIEWER_BUILD = "V291"; // Optional dark operational basemap; V289 Graphics Studio retained
 window.__SPCOA_VIEWER_BUILD = SPCOA_VIEWER_BUILD;
 console.info(`[SPCOA] ${SPCOA_VIEWER_BUILD} app.js loaded — ${__MP_CHILD ? "map iframe" : "multi-panel host"}`);
 
@@ -1154,6 +1155,7 @@ const SPC_EXTRA_COMPOSITE_TOGGLES = [
     {field: "stp_500m_contours", stateKey: "stp500Contours", toggleId: "stp-500m-contours-toggle", label: "STP (0–500 m SRH)"},
     {field: "vtp_contours", stateKey: "vtpContours", toggleId: "vtp-contours-toggle", label: "Violent Tornado Parameter"},
     {field: "microburst_composite", stateKey: "microburstContours", toggleId: "microburst-contours-toggle", label: "Microburst Composite"},
+    {field: "sherbe_contours", stateKey: "sherbeContours", toggleId: "sherbe-contours-toggle", label: "SHERBE"},
     {field: "esp_contours", stateKey: "espContours", toggleId: "esp-contours-toggle", label: "Enhanced Stretching Potential"},
     {field: "tehi_contours", stateKey: "tehiContours", toggleId: "tehi-contours-toggle", label: "Tornadic 0–1 km EHI"},
     {field: "tts_contours", stateKey: "ttsContours", toggleId: "tts-contours-toggle", label: "Tornadic Tilting and Stretching"},
@@ -3978,6 +3980,8 @@ function spcoaV122Description(name, id, type) {
             "Convective Available Potential Energy estimates positive parcel buoyancy. Surface-based, mixed-layer, and most-unstable parcels may differ." :
         /\b(cin|sbcin|mlcin|mucin)\b/.test(term) ?
             "Convective Inhibition represents negative parcel buoyancy that can suppress initiation. Interpretation depends on the parcel definition." :
+        /sherbe/.test(term) ?
+            "SHERBE combines effective bulk shear and low- and mid-level lapse rates to characterize severe environments with reduced buoyancy; it is not a probability." :
         /stp|significant tornado/.test(term) ?
             "Significant Tornado Parameter combines ingredients associated with tornado environments. It is an environmental composite, not a tornado probability." :
         /scp|supercell composite/.test(term) ?
@@ -9805,6 +9809,7 @@ const CONTOUR_FIELDS = {
     stp_500m_contours: {name: "STP (0–500 m SRH)", shortName: "STP 0–500 m", units: "", interval: 2, anchor: 1, minimum: 1, colorScheme: "stp", compositeContour: true},
     vtp_contours: {name: "Violent Tornado Parameter", shortName: "VTP", units: "", interval: 2, anchor: 1, minimum: 1, colorScheme: "spc_composite", compositeContour: true},
     microburst_composite: {name: "Microburst Composite", shortName: "Microburst", units: "", interval: 2, anchor: 1, minimum: 1, colorScheme: "spc_composite", compositeContour: true},
+    sherbe_contours: {name: "SHERBE (Effective Shear)", shortName: "SHERBE", units: "", interval: 0.25, anchor: 0.5, minimum: 0.5, colorScheme: "fixed", color: "#d23b20", compositeContour: true},
     esp_contours: {name: "Enhanced Stretching Potential", shortName: "ESP", units: "", interval: 2, anchor: 1, minimum: 1, colorScheme: "spc_composite", compositeContour: true},
     tehi_contours: {name: "Tornadic 0–1 km EHI", shortName: "Tornadic EHI", units: "", interval: 2, anchor: 1, minimum: 1, colorScheme: "spc_composite", compositeContour: true},
     tts_contours: {name: "Tornadic Tilting and Stretching", shortName: "TTS", units: "", interval: 2, anchor: 1, minimum: 1, colorScheme: "spc_composite", compositeContour: true},
@@ -10420,6 +10425,7 @@ const activeOverlays = {
     stp500Contours: false,
     vtpContours: false,
     microburstContours: false,
+    sherbeContours: false,
     espContours: false,
     tehiContours: false,
     ttsContours: false,
@@ -22514,7 +22520,7 @@ async function renderContourField(
     const isSpcoaMainCapeContour = ["sbcape_nb_contours", "mlcape_nb_contours", "mucape_nb_contours"].includes(field);
     // V178: DCAPE uses the same SRH-style stitched paths, Gaussian sigma,
     // and tiny-closed-loop suppression as the three main CAPE fields.
-    const useStrongCapeContourSmoothing = isSpcoaMainCapeContour || field === "dcape" || field === "dgz_depth";
+    const useStrongCapeContourSmoothing = isSpcoaMainCapeContour || field === "dcape" || field === "dgz_depth" || field === "sherbe_contours";
     const contourSigma = useStrongCapeContourSmoothing ? 6.0 :
         definition.notebookExact === true ? 6.0 :
         useGaussianContourSmoothing ? (definition.contourSigma ?? 2.0) :
@@ -22840,6 +22846,10 @@ async function renderContourField(
         // V159: preserve the per-level line hierarchy (0 °C, strong SHP,
         // frontogenesis, etc.) and scale only this selected contour field.
         if(field === "dgz_depth") contourCtx.lineWidth = level % 500 === 0 ? 2.0 : 1.15;
+        if(field === "sherbe_contours") {
+            contourCtx.lineWidth = level < 1 ? 1.2 : 1.8;
+            contourCtx.setLineDash(level < 1 ? [7,5] : []);
+        }
         contourCtx.lineWidth*=spcoaV159ContourMultiplier(field);
         const labelLineWidth=contourCtx.lineWidth;
         const strokeRecord={color:contourColor,lineWidth:labelLineWidth,
@@ -25216,6 +25226,7 @@ function formatContourSample(field, value) {
     if (field === "freezing_level_height") return `${Math.round(value)} m AGL`;
     if (field.endsWith("cin_contours")) return `${Math.round(value)} J/kg`;
     if (field === "stp_eff_contours") return value.toFixed(1);
+    if (field === "sherbe_contours") return value.toFixed(2);
     if (field === "theta_2m_contours" || field === "thetae_2m_contours") return `${Math.round(value)} K`;
     if (field.startsWith("divergence_")) return `${value.toFixed(1)} ${units}`;
 
