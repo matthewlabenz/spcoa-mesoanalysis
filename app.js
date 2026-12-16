@@ -1,3 +1,5 @@
+/* V289: optional map-focused Graphics Studio header, floating legends and takeaway; shared PNG/MP4 composer. */
+/* V288: zero-duration radar opacity transitions, atomic raster handoff, and population-first metropolitan city priority. */
 /* V287: high-contrast city labels, adjustable weight and major-city size, native-resolution panel exports. V286 station observations preserved. */
 /* V286: adjustable surface station appearance, full MSLP, screen-right wind feathers, measured station/city collision avoidance. */
 /* V283: independent geographic boundary styling, DSS city display, city appearance and priority names. */
@@ -579,7 +581,7 @@ const __MP_CHILD = __MP_PARAMS.get("mpchild") === "1";
 /* V118: A definite marker for checking whether the latest GitHub Pages asset
  * loaded in BOTH the host and the map iframe (which loads this script again).
  * Inspect in DevTools: window.__SPCOA_VIEWER_BUILD  */
-const SPCOA_VIEWER_BUILD = "V287"; // High-contrast city labels and crisp panel exports
+const SPCOA_VIEWER_BUILD = "V289"; // Map-focused Graphics Studio; V288 radar and cities retained
 window.__SPCOA_VIEWER_BUILD = SPCOA_VIEWER_BUILD;
 console.info(`[SPCOA] ${SPCOA_VIEWER_BUILD} app.js loaded — ${__MP_CHILD ? "map iframe" : "multi-panel host"}`);
 
@@ -7058,8 +7060,157 @@ if (!__MP_CHILD) {
             });
             return out;
         }
+        // V289: map-focused Studio composition. Classic composition remains untouched.
+        // Do not crop geographical content or attribution to force an aspect ratio.
+        function spcoaV289ComposeGraphic(source, output, settings) {
+            const panels=source.panels,count=panels.length,cols=count===1?1:2,rows=count>2?2:1;
+            const theme=spcoaV232Themes[settings.theme]||spcoaV232Themes.navy;
+            const fit=['fit','fitHD'].includes(settings.format);
+            const [W,fixedH]=settings.format==='fitHD'?[2560,1440]:settings.format==='fit'?[1600,900]:spcoaV232Formats[settings.format]||spcoaV232Formats.wide;
+            const u=W/1600,px=n=>Math.max(1,Math.round(n*u));
+            const number=(v,d,a,b)=>Number.isFinite(+v)&&v!==''&&v!=null?Math.max(a,Math.min(b,+v)):d;
+            const headerH=px(number(settings.compactHeader,104,80,150)),pad=px(20),gap=px(3),inset=px(13);
+            const ink='#ffffff',muted='#c4d5e4',navy=settings.compactColor||'#08243d',accent=settings.compactAccent||'#80c5e5';
+            const ctx=output.getContext('2d',{alpha:false});
+            const panelAspect=panels.map(p=>p.mapH/p.image.width);
+            if(panelAspect.some(a=>!(a>0)))throw new Error('Invalid map dimensions. Refresh Map.');
+            const cellW=(W-(cols-1)*gap)/cols;
+            const rowNatural=Array.from({length:rows},(_,r)=>Math.max(...panelAspect.slice(r*cols,r*cols+cols))*cellW);
+            const naturalH=rowNatural.reduce((a,b)=>a+b,0)+(rows-1)*gap;
+            // Source times and technical identifiers stay outside the weather map.
+            // One line per panel in normal mode; extra wrapped lines only as needed.
+            const footerFont=px(17),footerStep=px(21),footerPad=px(5);
+            const font=(size,weight=700)=>`${weight} ${Math.round(size)}px Arial, sans-serif`;
+            ctx.font=font(footerFont,500);
+            const footerLines=[];
+            for(const [i,p] of panels.entries()){
+                const time='Analysis valid: '+spcoaV235Time(p.analysisIso,settings.timeMode);
+                const items=spcoaV241FooterItems(p.footerItems,p.observationItems,settings.technicalFooter===true).map(item=>spcoaV238ObservationText(item.text,settings.timeMode));
+                const prefix=count>1?`Panel ${i+1} · `:'';
+                const text=prefix+[time,...items].join('  |  ');
+                footerLines.push(...spcoaV232Wrap(ctx,text,W-2*pad));
+            }
+            footerLines.push('SPCOA Mesoanalysis · 3-km HRRR-based guidance');
+            const footerH=footerLines.length*footerStep+2*footerPad;
+            const H=fit?(settings.compactFrameHeight||Math.ceil(headerH+naturalH+footerH)):fixedH;
+            const available=H-headerH-footerH;
+            if(available<H*.33)throw new Error('Not enough map space. Use Fit to map or a taller format.');
+            output.width=W;output.height=H;
+            ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+            ctx.fillStyle=theme.bg;ctx.fillRect(0,0,W,H);
+            // Plain full-width header: no badge, stripes, or standalone Studio logo.
+            ctx.fillStyle=navy;ctx.fillRect(0,0,W,headerH);
+            const logos=settings.brandEnabled?(settings.brandImages||[]).filter(im=>im?.naturalWidth&&im?.naturalHeight).slice(0,2):[];
+            const logoH=Math.min(headerH-2*px(10),px(number(settings.compactLogoSize,76,35,100)));
+            let right=W-pad;
+            for(const im of logos.slice().reverse()){
+                const scale=Math.min(logoH/im.naturalHeight,px(205)/im.naturalWidth);
+                const w=im.naturalWidth*scale,h=im.naturalHeight*scale;right-=w;
+                ctx.drawImage(im,right,(headerH-h)/2,w,h);right-=px(10);
+            }
+            const brandLines=settings.brandEnabled?[settings.brandText,settings.brandSub,settings.brandUrl].map(v=>String(v||'').trim()).filter(Boolean):[];
+            const brandW=brandLines.length?Math.min(px(370),Math.max(px(140),...brandLines.map((v,i)=>{ctx.font=font(px(i?16:23),i?500:700);return ctx.measureText(v).width;}))):0;
+            if(brandLines.length){
+                ctx.textAlign='right';ctx.textBaseline='middle';
+                const step= Math.min(px(23),(headerH-px(12))/brandLines.length);
+                brandLines.forEach((v,i)=>{ctx.font=font(Math.min(px(i?16:23),step),i?500:700);ctx.fillStyle=i?muted:ink;ctx.fillText(v,right,headerH/2+(i-(brandLines.length-1)/2)*step,brandW);});
+                right-=brandW+px(18);
+            }
+            if(brandLines.length||logos.length){ctx.fillStyle='rgba(255,255,255,.38)';ctx.fillRect(right,px(17),px(1),headerH-px(34));right-=px(18);}
+            const room=Math.max(px(100),right-pad);
+            const headline=String(settings.title||'').trim();
+            const subtitle=String(settings.subtitle||'').trim();
+            const issued=settings.compactIssued===true&&settings.compactIssueTime?`Issued: ${spcoaV235Time(settings.compactIssueTime,settings.timeMode)}`:'';
+            const details=[subtitle,issued].filter(Boolean);
+            const detailH=details.length?px(19):0;
+            let titleSize=Math.min(px(number(settings.compactTitleSize,42,24,52)),headerH-detailH-px(12));
+            ctx.font=font(titleSize,800);
+            let titleLines=spcoaV232Wrap(ctx,headline,room);
+            while((titleLines.length>2||titleLines.length*titleSize*1.06>headerH-detailH-px(14))&&titleSize>px(15)){ctx.font=font(--titleSize,800);titleLines=spcoaV232Wrap(ctx,headline,room);}
+            if(titleLines.length*titleSize*1.06>headerH-detailH-px(10))throw new Error('Headline too long for compact header. Increase banner height or shorten the headline.');
+            const titleStep=titleSize*1.06,headerTextH=titleLines.length*titleStep+(details.length?detailH+px(4):0);
+            let hy=(headerH-headerTextH)/2;
+            ctx.textAlign='left';ctx.textBaseline='top';ctx.fillStyle=ink;ctx.font=font(titleSize,800);
+            for(const line of titleLines){ctx.fillText(line,pad,hy,room);hy+=titleStep;}
+            if(details.length){ctx.font=font(px(18),600);ctx.fillStyle=muted;ctx.fillText(details.join('  ·  '),pad,hy+px(4),room);}
+            // Fit the entire captured map, preserving the map's aspect ratio and attribution.
+            const gridScale=Math.min(1,available/naturalH),gridW=W*gridScale,gridH=naturalH*gridScale;
+            const gridX=(W-gridW)/2,gridY=headerH+(available-gridH)/2;
+            const rectangles=[];
+            for(let i=0;i<count;i++){
+                const r=Math.floor(i/cols),c=i%cols,w=cellW*gridScale,h=cellW*panelAspect[i]*gridScale;
+                const x=gridX+c*(cellW+gap)*gridScale,y=gridY+(rowNatural.slice(0,r).reduce((a,b)=>a+b+gap,0)+(rowNatural[r]-cellW*panelAspect[i])/2)*gridScale;
+                ctx.drawImage(panels[i].image,0,0,panels[i].image.width,panels[i].mapH,x,y,w,h);
+                rectangles.push({x,y,w,h,used:[]});
+            }
+            const rounded=(x,y,w,h,r)=>{ctx.beginPath();ctx.roundRect(x,y,w,h,Math.min(r,w/2,h/2));};
+            const backdrop=(x,y,w,h,alpha=1)=>{ctx.save();ctx.globalAlpha=alpha;rounded(x,y,w,h,px(11));ctx.fillStyle=navy;ctx.fill();ctx.restore();rounded(x,y,w,h,px(11));ctx.strokeStyle=accent;ctx.lineWidth=px(1.5);ctx.stroke();};
+            const corners=['top-right','bottom-left','top-left','bottom-right'];
+            const validCorner=(v,fallback)=>corners.includes(v)?v:fallback;
+            function place(rect,w,h,preferred){
+                const m=Math.min(inset,rect.w*.04,rect.h*.04),safe=Math.min(px(27),rect.h*.09);
+                if(w>rect.w-2*m||h>rect.h-2*m-safe)return null;
+                const candidates=[preferred,...corners.filter(c=>c!==preferred)];
+                for(const c of candidates){
+                    const x=c.endsWith('right')?rect.x+rect.w-m-w:rect.x+m;
+                    const y=c.startsWith('top')?rect.y+m:rect.y+rect.h-m-safe-h;
+                    const b={x,y,w,h};
+                    if(!rect.used.some(a=>x<a.x+a.w+m&&x+w+m>a.x&&y<a.y+a.h+m&&y+h+m>a.y)){rect.used.push(b);return b;}
+                }return null;
+            }
+            function drawTakeaway(){
+                const value=String(settings.takeaway||'').trim();if(!value)return;
+                const pref=validCorner(settings.compactTakePosition,'bottom-right');
+                const idx=pref.startsWith('bottom')?Math.min(count-1,(rows-1)*cols+(pref.endsWith('right')?cols-1:0)):(pref.endsWith('right')?Math.min(count-1,cols-1):0);
+                const rect=rectangles[idx],w=Math.min(rect.w*.82,Math.max(rect.w*.25,W*number(settings.compactTakeWidth,31,20,48)/100));
+                const icon=settings.compactIcon||'none',showIcon=icon!=='none',tp=px(15),band=px(42),iconW=showIcon?px(68):0,tw=w-2*tp-iconW;
+                let fs=Math.min(px(26),Math.max(px(14),rect.w*.045));ctx.font=font(fs,700);let lines=spcoaV232Wrap(ctx,value,tw);
+                while(lines.length*fs*1.23+band+2*tp>rect.h*.58&&fs>px(13)){ctx.font=font(--fs,700);lines=spcoaV232Wrap(ctx,value,tw);}
+                const bodyH=Math.max(showIcon?px(62):0,lines.length*fs*1.23)+2*tp,h=band+bodyH;
+                const b=place(rect,w,h,pref);if(!b)throw new Error('Takeaway does not fit without covering other information. Shorten the message or choose a larger map.');
+                const {x,y}=b;backdrop(x,y,w,h,number(settings.compactOpacity,96,70,100)/100);
+                ctx.save();rounded(x,y,w,h,px(11));ctx.clip();ctx.fillStyle=accent;ctx.fillRect(x,y,w,band);ctx.restore();
+                // Choose readable header text for arbitrary accent colors.
+                const hex=accent.replace('#','');const lum=/^[0-9a-f]{6}$/i.test(hex)?[0,2,4].reduce((s,k,i)=>s+parseInt(hex.slice(k,k+2),16)*[.2126,.7152,.0722][i],0):180;
+                ctx.fillStyle=lum>145?'#08243d':'#ffffff';ctx.font=font(px(25),800);ctx.textAlign='left';ctx.textBaseline='middle';ctx.fillText('KEY TAKEAWAY',x+tp,y+band/2,w-2*tp);
+                if(showIcon){
+                    const cx=x+tp+iconW*.38,cy=y+band+bodyH/2,r=px(22);
+                    ctx.save();ctx.translate(cx,cy);ctx.strokeStyle=ink;ctx.fillStyle=ink;ctx.lineWidth=px(3);ctx.lineCap='round';ctx.lineJoin='round';
+                    ctx.beginPath();
+                    if(icon==='storm'){ctx.moveTo(-r*.9,0);ctx.bezierCurveTo(-r*1.3,-r*.85,-r*.25,-r*1.25,0,-r*.55);ctx.bezierCurveTo(r*.65,-r*1.15,r*1.25,-r*.3,r*.9,r*.1);ctx.lineTo(r*.35,r*.1);ctx.stroke();ctx.beginPath();ctx.moveTo(0,-r*.15);ctx.lineTo(-r*.4,r*.55);ctx.lineTo(r*.08,r*.55);ctx.lineTo(-r*.15,r*1.15);ctx.lineTo(r*.6,r*.28);ctx.lineTo(r*.1,r*.28);ctx.closePath();ctx.fill();}
+                    else if(icon==='snow'){for(let j=0;j<3;j++){const a=j*Math.PI/3;ctx.moveTo(-r*Math.cos(a),-r*Math.sin(a));ctx.lineTo(r*Math.cos(a),r*Math.sin(a));}ctx.stroke();}
+                    else if(icon==='wind'){for(let j=-1;j<=1;j++){const yy=j*r*.55;ctx.moveTo(-r,yy);ctx.lineTo(r*.5,yy);ctx.quadraticCurveTo(r*1.2,yy,r*.8,yy-r*.35);}ctx.stroke();}
+                    else {ctx.arc(0,0,r,0,2*Math.PI);ctx.stroke();ctx.font=font(px(31),800);ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('i',0,0);}
+                    ctx.restore();ctx.fillStyle=accent;ctx.fillRect(x+tp+iconW-px(8),y+band+tp,px(1),bodyH-2*tp);
+                }
+                ctx.font=font(fs,700);ctx.fillStyle=ink;ctx.textAlign='left';ctx.textBaseline='top';let yy=y+band+(bodyH-lines.length*fs*1.23)/2;
+                for(const line of lines){ctx.fillText(line,x+tp+iconW,yy,tw);yy+=fs*1.23;}
+            }
+            // Takeaway gets its selected corner first. Legends automatically move to another free corner.
+            drawTakeaway();
+            const keyTheme={bg:navy,card:navy,ink,muted,accent};
+            for(const [i,p] of panels.entries()){
+                const rect=rectangles[i],keys=[];
+                const compactKeyWidth=Math.max(300,Math.round(rect.w*.40/u));
+                if(p.legendSpec||p.legend){const k=spcoaV236Legend(p.legendSpec,compactKeyWidth,keyTheme,true,settings.legendLabelMode||'both',settings.legendCustomLabels||{})||p.legend;if(k)keys.push({k,pref:validCorner(settings.legendPosition,'top-left'),scale:1});}
+                if(settings.radarKeyEnabled!==false&&p.radarLegendSpec){const k=spcoaV236Legend(p.radarLegendSpec,compactKeyWidth,keyTheme,true,settings.radarLabelMode||'both');if(k)keys.push({k,pref:validCorner(settings.radarPosition,'top-right'),scale:1});}
+                if(settings.radarKeyEnabled!==false&&p.mrmsLegendSpec){const layout=settings.mrmsLayout==='horizontal'?'horizontal':'stacked';const k=spcoaV268MRMSLegend(p.mrmsLegendSpec,layout==='stacked'?520:900,keyTheme,layout,settings.mrmsLabelMode||'public',false);if(k)keys.push({k,pref:validCorner(settings.mrmsPosition,'top-right'),scale:({small:.82,normal:1,large:1.18})[settings.mrmsSize]||1,mrms:true});}
+                for(const {k,pref,scale,mrms} of keys){
+                    const factor=number(settings.compactLegendSize,100,65,135)/100;
+                    let kw=Math.min(rect.w*.57,rect.w*(mrms ? .36 : .31)*factor*scale),kh=kw*k.height/k.width;
+                    let b=place(rect,kw,kh,pref);
+                    for(let j=0;!b&&j<3;j++){kw*=.87;kh*=.87;b=place(rect,kw,kh,pref);}
+                    if(!b)throw new Error('Floating legends do not fit. Choose smaller legends or a larger map.');
+                    backdrop(b.x,b.y,b.w,b.h,number(settings.compactOpacity,96,70,100)/100);ctx.drawImage(k,b.x,b.y,b.w,b.h);
+                }
+            }
+            ctx.fillStyle=navy;ctx.fillRect(0,H-footerH,W,footerH);ctx.font=font(footerFont,500);ctx.fillStyle=muted;ctx.textAlign='center';ctx.textBaseline='middle';
+            footerLines.forEach((line,i)=>ctx.fillText(line,W/2,H-footerH+footerPad+(i+.5)*footerStep,W-2*pad));
+        }
+
         function spcoaV232ComposeGraphic(source, output, settings) {
             if (!source?.panels?.length) throw new Error('Capture a map first.');
+            if(settings.studioLayout==='compact'&&settings.format!=='map')return spcoaV289ComposeGraphic(source,output,settings);
             const legendPosition=settings.legendPosition||'original';
             const theme=spcoaV232Themes[settings.theme]||spcoaV232Themes.navy;
             const commonTime=spcoaV235CommonTime(source), timeMode=settings.timeMode||'local';
@@ -7245,6 +7396,7 @@ if (!__MP_CHILD) {
                             items=staticPanels.slice();items[active]=await capture(windows[active]);
                         }
                         const source={panels:items};spcoaV232ComposeGraphic(source,composed,settings);
+                        if(settings.studioLayout==='compact'&&['fit','fitHD'].includes(settings.format)&&!settings.compactFrameHeight)settings={...settings,compactFrameHeight:composed.height};
                         if(cycle===0&&cacheOK){const png=composed.toDataURL('image/png'),n=png.length*2;if(cacheBytes+n<=limit){cache.push(png);cacheBytes+=n;}else{cacheOK=false;cache.length=0;}}
                         if(source.cachedMap){source.cachedMap.width=1;source.cachedMap.height=1;}
                     }
@@ -7325,6 +7477,23 @@ if (!__MP_CHILD) {
             dialog.setAttribute("aria-labelledby","gs-heading");
             dialog.innerHTML=`<div class="gs-head"><div><h2 id="gs-heading">Graphics Studio</h2><p>Turn your current SPCOA analysis into a shareable graphic or animated MP4.</p></div><button type="button" data-gs="close" aria-label="Close Graphics Studio">Close</button></div>
                 <div class="gs-body"><div class="gs-controls">
+                <label>Graphic layout<select data-gs="studioLayout"><option value="compact" selected>Map-focused · Compact header</option><option value="classic">Classic · Original Studio</option></select></label>
+                <details class="gs-layout" data-gs-compact open><summary>Map-focused appearance</summary><div class="gs-placement">
+                <label>Banner height (at 1600 px)<input data-gs="compactHeader" type="range" min="80" max="150" value="104"></label>
+                <label>Headline size<input data-gs="compactTitleSize" type="range" min="24" max="52" value="42"></label>
+                <label>Banner / panel color<input data-gs="compactColor" type="color" value="#08243d"></label>
+                <label>Takeaway / legend accent<input data-gs="compactAccent" type="color" value="#80c5e5"></label>
+                <label class="gs-check"><input type="checkbox" data-gs="compactIssued" checked> Show issued time</label>
+                <label>Issued time (browser local)<input type="datetime-local" data-gs="compactIssueTime"></label>
+                <p class="gs-note">Defaults to when Studio is opened. Set the actual issuance time before sharing; separate map valid times remain in the slim footer.</p>
+                <label>Takeaway corner<select data-gs="compactTakePosition"><option value="bottom-right">Bottom right</option><option value="bottom-left">Bottom left</option><option value="top-right">Top right</option><option value="top-left">Top left</option></select></label>
+                <label>Takeaway width (%)<input type="range" data-gs="compactTakeWidth" min="20" max="48" value="31"></label>
+                <label>Takeaway icon<select data-gs="compactIcon"><option value="none">None</option><option value="storm">Thunderstorm</option><option value="snow">Snow</option><option value="wind">Wind</option><option value="info">Information</option></select></label>
+                <label>Floating legend size (%)<input type="range" data-gs="compactLegendSize" min="65" max="135" value="100"></label>
+                <label>Floating panel opacity (%)<input type="range" data-gs="compactOpacity" min="70" max="100" value="96"></label>
+                <label>Logo size<input type="range" data-gs="compactLogoSize" min="35" max="100" value="76"></label>
+                <p class="gs-note">Use Fit to map for a full-width map without cropping. The corner choices below control floating legend placement; non-corner choices use automatic corners. Overlapping legends move to a free corner. Office branding, if enabled, is always in the header.</p>
+                </div></details>
                 <label>Headline<input data-gs="title" maxlength="120" value="Mesoscale Analysis" placeholder="e.g. Snow developing across western Nebraska"></label>
                 <label>Subtitle<input data-gs="subtitle" maxlength="140" placeholder="Optional description of the analysis"></label>
                 <label>Key takeaway<textarea data-gs="takeaway" maxlength="300" placeholder="Optional: what should viewers know?"></textarea></label>
@@ -7342,7 +7511,7 @@ if (!__MP_CHILD) {
                 <label data-gs-mrms>MRMS legend layout<select data-gs="mrmsLayout"><option value="auto" selected>Automatic (fits position)</option><option value="horizontal">Horizontal (four across)</option><option value="stacked">Stacked (four rows)</option></select></label>
                 <label data-gs-mrms>MRMS intensity labels<select data-gs="mrmsLabelMode"><option value="public" selected>Light / Moderate / Heavy</option><option value="numeric">Numerical only (dBZ)</option><option value="both">Descriptive + numerical</option></select></label>
                 <label data-gs-mrms>MRMS legend size<select data-gs="mrmsSize"><option value="small">Small</option><option value="normal" selected>Normal</option><option value="large">Large</option></select></label>
-                <p class="gs-note" data-gs-mrms>MRMS descriptions show relative reflectivity, not precipitation rate. A map-corner legend that conflicts with the parameter legend moves below the map.</p>
+                <p class="gs-note" data-gs-mrms>MRMS descriptions show relative reflectivity, not precipitation rate. In Classic mode a conflicting map-corner legend moves below the map; Map-focused mode chooses another free corner.</p>
                 <p class="gs-note">Radar intensity descriptions are approximate and depend on precipitation type. High reflectivity alone does not confirm hail.</p>
                 <label class="gs-check"><input type="checkbox" data-gs="technicalFooter"> Show technical information</label>
                 <p class="gs-note">Keep off for a compact footer with observation times. Enable to identify all plotted contours, wind barbs and other technical layers. Data attribution is always retained.</p>
@@ -7379,17 +7548,21 @@ if (!__MP_CHILD) {
             const get=key=>dialog.querySelector(`[data-gs="${key}"]`);
             const canvas=get("canvas"), status=get("status");
             let source=null,busy=false,valid=false,actionBusy=false,sequence=0;
-            const keys=["title","subtitle","takeaway","format","theme","timeMode","titlePosition","subtitlePosition","takeawayPosition","legendPosition","legendLabelMode","radarKeyEnabled","radarLabelMode","radarPosition","mrmsPosition","mrmsLayout","mrmsLabelMode","mrmsSize","technicalFooter","brandEnabled","brandText","brandSub","brandStyle","brandPosition","brandUrl","brandShowTime","brandLogoMode"];
+            const keys=["studioLayout","compactHeader","compactTitleSize","compactColor","compactAccent","compactIssued","compactIssueTime","compactTakePosition","compactTakeWidth","compactIcon","compactLegendSize","compactOpacity","compactLogoSize","title","subtitle","takeaway","format","theme","timeMode","titlePosition","subtitlePosition","takeawayPosition","legendPosition","legendLabelMode","radarKeyEnabled","radarLabelMode","radarPosition","mrmsPosition","mrmsLayout","mrmsLabelMode","mrmsSize","technicalFooter","brandEnabled","brandText","brandSub","brandStyle","brandPosition","brandUrl","brandShowTime","brandLogoMode"];
             const customLabels=Object.create(null);
             const brandKeys=['brandEnabled','brandText','brandSub','brandStyle','brandPosition','brandUrl','brandShowTime','brandLogoMode'];
             const brandBooleans=['brandEnabled','brandShowTime'];
+            const compactKeys=['studioLayout','compactHeader','compactTitleSize','compactColor','compactAccent','compactIssued','compactTakePosition','compactTakeWidth','compactIcon','compactLegendSize','compactOpacity','compactLogoSize'];
+            const compactStorage='spcoa.graphicsStudio.compact.v289';
+            try{const saved=JSON.parse(localStorage.getItem(compactStorage)||'{}');for(const k of compactKeys){const el=get(k);if(k==='compactIssued'){if(typeof saved[k]==='boolean')el.checked=saved[k];}else if(typeof saved[k]==='string'&&(el.tagName!=='SELECT'||Array.from(el.options).some(o=>o.value===saved[k])))el.value=saved[k];}}catch(_){}
+            function saveCompact(){try{localStorage.setItem(compactStorage,JSON.stringify(Object.fromEntries(compactKeys.map(k=>[k,k==='compactIssued'?get(k).checked:get(k).value]))));}catch(_){}}
             const brandStorage='spcoa.graphicsStudio.branding.v261';
             const brandImages=[null,null],brandData=[null,null],logoSerial=[0,0];
             let logoLoading=0,siteLogo=null,siteLogoError="";
             const readBrand=()=>Object.fromEntries(brandKeys.map(k=>[k,brandBooleans.includes(k)?get(k).checked:get(k).value]));
             function saveBrand(){try{localStorage.setItem(brandStorage,JSON.stringify({...readBrand(),logos:brandData}));}catch(e){get('brandLogoStatus').textContent='Branding is available for this session; browser storage is unavailable or full.';}}
             const decodeLogo=url=>new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>resolve(im);im.onerror=()=>reject(new Error('Could not decode logo image'));im.src=url;});
-            const settings=()=>({...Object.fromEntries(keys.map(key=>[key,['brandEnabled','brandShowTime','radarKeyEnabled','technicalFooter'].includes(key)?get(key).checked:get(key).value])),brandImages:get('brandLogoMode').value==='site'?(siteLogo?[siteLogo]:[]):get('brandLogoMode').value==='custom'?brandImages.slice():[],legendCustomLabels:{...customLabels}});
+            const settings=()=>({...Object.fromEntries(keys.map(key=>[key,['brandEnabled','brandShowTime','radarKeyEnabled','technicalFooter','compactIssued'].includes(key)?get(key).checked:key==='compactIssueTime'?(get(key).value?new Date(get(key).value).toISOString():''):get(key).value])),brandImages:get('brandLogoMode').value==='site'?(siteLogo?[siteLogo]:[]):get('brandLogoMode').value==='custom'?brandImages.slice():[],legendCustomLabels:{...customLabels}});
             function siteLogoStatus(){
                 if(get('brandLogoMode').value==='site')get('brandLogoStatus').textContent=siteLogo?'Using the same NOAA / NWS logos as the viewer.':siteLogoError||'Loading the viewer logo asset…';
                 else if(get('brandLogoMode').value==='none')get('brandLogoStatus').textContent='No logos selected.';
@@ -7454,15 +7627,22 @@ if (!__MP_CHILD) {
             }
             const report=message=>{status.textContent=message;};
             const controls=()=>{
-                const missingSiteLogo=get('brandEnabled').checked&&['header','footer'].includes(get('brandStyle').value)&&get('format').value!=='map'&&get('brandLogoMode').value==='site'&&!siteLogo;
+                const compact=get('studioLayout').value==='compact';
+                const missingSiteLogo=get('brandEnabled').checked&&(compact||['header','footer'].includes(get('brandStyle').value))&&get('format').value!=='map'&&get('brandLogoMode').value==='site'&&!siteLogo;
                 for(const key of ["download","copy","caption","video"])get(key).disabled=busy||actionBusy||!!logoLoading||!valid||(key!=='caption'&&missingSiteLogo);
                 for(const key of ["animation","videoSpeed","videoLoops","videoQuality"])get(key).disabled=busy||actionBusy;
                 get("refresh").disabled=busy||actionBusy;get("close").disabled=busy||actionBusy;
                 button.disabled=busy;
                 get("format").disabled=actionBusy;
                 for(const key of keys.filter(k=>!["format","legendPosition","legendLabelMode","radarKeyEnabled","radarLabelMode","radarPosition","mrmsPosition","mrmsLayout","mrmsLabelMode","mrmsSize","technicalFooter","theme","timeMode"].includes(k)))get(key).disabled=actionBusy||get("format").value==="map"||(["brandText","brandSub","brandStyle","brandPosition","brandUrl","brandShowTime","brandLogoMode"].includes(key)&&!get("brandEnabled").checked);
-                const bar=["header","footer"].includes(get("brandStyle").value), canBrand=!actionBusy&&get("format").value!=="map"&&get("brandEnabled").checked;
-                get("brandPosition").disabled=!canBrand||bar;get("brandUrl").disabled=!canBrand||!bar;get("brandShowTime").disabled=!canBrand||get("brandStyle").value!=="footer";
+                const bar=compact||["header","footer"].includes(get("brandStyle").value), canBrand=!actionBusy&&get("format").value!=="map"&&get("brandEnabled").checked;
+                get("brandPosition").disabled=!canBrand||bar;get("brandUrl").disabled=!canBrand||!bar;get("brandShowTime").disabled=!canBrand||compact||get("brandStyle").value!=="footer";
+                get("brandStyle").disabled=!canBrand||compact;
+                for(const k of ["titlePosition","subtitlePosition","takeawayPosition"])get(k).closest("label").hidden=compact;
+                dialog.querySelector("[data-gs-compact]").hidden=!compact||get("format").value==="map";
+                get("compactIssueTime").disabled=actionBusy||!get("compactIssued").checked||get("format").value==="map";
+                get("compactLogoSize").disabled=!canBrand;
+                get("studioLayout").disabled=actionBusy;
                 get("brandLogoMode").disabled=!canBrand||!bar;
                 const custom=get("brandLogoMode").value==='custom';
                 for(let i=1;i<=2;i++){const input=get("brandLogo"+i),clear=get("brandClear"+i);input.disabled=!canBrand||!bar||!!logoLoading||!custom;clear.disabled=!canBrand||!bar||!!logoLoading||!custom||!brandImages[i-1];input.closest('label').hidden=!custom;clear.hidden=!custom;}
@@ -7473,7 +7653,7 @@ if (!__MP_CHILD) {
                 for(const k of ['radarLabelMode','radarPosition'])get(k).closest('label').hidden=!!hasMRMS&&!hasRegularRadar;
                 for(const el of dialog.querySelectorAll('[data-gs-mrms]'))el.hidden=!hasMRMS;
                 for(const k of ['mrmsPosition','mrmsLayout','mrmsLabelMode','mrmsSize'])get(k).disabled=radarDisabled||!hasMRMS;
-                const disabled=actionBusy||get('legendPosition').value==='original';
+                const disabled=actionBusy||(!compact&&get('legendPosition').value==='original');
                 get('legendLabelMode').disabled=disabled;
                 get('legendCustomField').disabled=disabled||get('legendLabelMode').value==='numeric'||!selectedLegend();
                 get('legendCustomText').disabled=get('legendCustomField').disabled;
@@ -7515,7 +7695,7 @@ if (!__MP_CHILD) {
                 }catch(error){report(`${error.message||error} ${kind==="copy"?"Use Download PNG if copying is blocked.":""}`);}
                 finally{actionBusy=false;controls();}
             }
-            for(const key of keys)get(key).addEventListener("input",()=>{if(!actionBusy){if(brandKeys.includes(key))saveBrand();if(key==='brandLogoMode')siteLogoStatus();controls();render();}});
+            for(const key of keys)get(key).addEventListener("input",()=>{if(!actionBusy){if(brandKeys.includes(key))saveBrand();if(compactKeys.includes(key))saveCompact();if(key==='brandLogoMode')siteLogoStatus();controls();render();}});
             for(let i=0;i<2;i++){
                 get('brandLogo'+(i+1)).addEventListener('change',e=>{const file=e.target.files?.[0];e.target.value='';if(file&&!actionBusy)void loadLogo(i,file);});
                 get('brandClear'+(i+1)).addEventListener('click',()=>{if(actionBusy)return;logoSerial[i]++;brandImages[i]=brandData[i]=null;get('brandLogoStatus').textContent='Logo '+(i+1)+' removed.';saveBrand();controls();render();});
@@ -7549,6 +7729,7 @@ if (!__MP_CHILD) {
                 const w=panels[activePanel]?.frame?.contentWindow;
                 const preferred=w?.__mpStudioPreferredAnimation?.();
                 get('animation').value=['satellite','radar','combined','model'].includes(preferred)?preferred:'model';
+                const now=new Date();get("compactIssueTime").value=new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,16);
                 updateAnimationHint();dialog.showModal();void capture();});
         }
         spcoaV232InstallGraphicsStudio();
@@ -13487,7 +13668,7 @@ function spcoaRadarPlaybackRender(frame){
             attribution:source.attribution});
         map.addLayer({id:SPCOA_RADAR_LAYER_ID,type:"raster",source:SPCOA_RADAR_LAYER_ID,
             paint:{"raster-opacity":p.aboveFills&&spcoaRadarTopReady?0:p.opacity/100,
-                "raster-fade-duration":0}},spcoaRadarBeforeLayerId());
+                "raster-opacity-transition":{"duration":0,"delay":0},"raster-fade-duration":0}},spcoaRadarBeforeLayerId());
         spcoaRadarActiveKey=source.key;
     }else map.setPaintProperty(SPCOA_RADAR_LAYER_ID,"raster-opacity",
         p.aboveFills&&spcoaRadarTopReady?0:p.opacity/100);
@@ -13522,7 +13703,7 @@ async function spcoaRadarPlaybackStage(frame,token){
         // 0.001 forces MapLibre to retain active raster-tile work, while the
         // virtually invisible staging layer stays beneath the existing frame.
         map.addLayer({id:nextId,type:"raster",source:nextId,
-            paint:{"raster-opacity":0.001,"raster-fade-duration":0}},
+            paint:{"raster-opacity":0.001,"raster-opacity-transition":{"duration":0,"delay":0},"raster-fade-duration":0}},
             spcoaRadarBeforeLayerId());
         await spcoaRadarPlaybackWaitForTiles(token,12000,nextId);
         if(token!==a.token||!a.active)return false;
@@ -13548,7 +13729,8 @@ async function spcoaRadarPlaybackStage(frame,token){
                 spcoaRadarTopPendingSignature="";
                 // Switch to the already-loaded native source BEFORE hiding
                 // the old top canvas; this avoids a one-frame blank handoff.
-                map.setPaintProperty(nextId,"raster-opacity",p.opacity/100);
+                map.setPaintProperty(nextId,"raster-opacity",spcoaReadRadarPrefs().opacity/100);
+            if(map.getLayer(oldId))map.setPaintProperty(oldId,"raster-opacity",0);
                 await spcoaRadarPlaybackWaitForPaint(token,1800);
                 if(token!==a.token||!a.active)return false;
                 spcoaRadarTopReady=false;
@@ -13556,7 +13738,8 @@ async function spcoaRadarPlaybackStage(frame,token){
                 console.warn("Above-fill radar unavailable; showing full-quality MapLibre radar below fills.");
             }
         } else {
-            map.setPaintProperty(nextId,"raster-opacity",p.opacity/100);
+            map.setPaintProperty(nextId,"raster-opacity",spcoaReadRadarPrefs().opacity/100);
+            if(map.getLayer(oldId))map.setPaintProperty(oldId,"raster-opacity",0);
             // Keep the old map layer present until at least one WebGL render
             // has painted the new full-opacity source.  Loading the source by
             // itself is NOT enough and caused momentary blank radar frames.
@@ -13583,8 +13766,8 @@ async function spcoaRadarPlaybackStage(frame,token){
             spcoaRadarActiveKey=oldKey;
             spcoaRadarReady=oldReady;
             spcoaRadarActiveLabel=oldLabel;
-            if(p.aboveFills&&spcoaRadarTopReady&&map.getLayer(oldId))
-                map.setPaintProperty(oldId,"raster-opacity",0);
+            if(map.getLayer(oldId))
+                map.setPaintProperty(oldId,"raster-opacity",p.aboveFills&&spcoaRadarTopReady?0:spcoaReadRadarPrefs().opacity/100);
         }
     }
 }
@@ -14978,7 +15161,7 @@ async function spcoaRadarLiveStage(key,url,attribution,p){
         if(map.getSource(nextId))map.removeSource(nextId);
         map.addSource(nextId,{type:"raster",tiles:[url],tileSize:256,scheme:"xyz",attribution});
         map.addLayer({id:nextId,type:"raster",source:nextId,
-            paint:{"raster-opacity":0.001,"raster-fade-duration":0}},spcoaRadarBeforeLayerId());
+            paint:{"raster-opacity":0.001,"raster-opacity-transition":{"duration":0,"delay":0},"raster-fade-duration":0}},spcoaRadarBeforeLayerId());
         await new Promise((resolve,reject)=>{
             let finished=false;
             const finish=error=>{
@@ -15010,13 +15193,15 @@ async function spcoaRadarLiveStage(key,url,attribution,p){
             if(!composed){
                 spcoaRadarTopSerial++;
                 spcoaRadarTopPendingSignature="";
-                map.setPaintProperty(nextId,"raster-opacity",p.opacity/100);
+                map.setPaintProperty(nextId,"raster-opacity",spcoaReadRadarPrefs().opacity/100);
+            if(map.getLayer(oldId))map.setPaintProperty(oldId,"raster-opacity",0);
                 await spcoaRadarLiveWaitForPaint(token);
                 spcoaRadarTopReady=false;
                 spcoaRadarAboveFillCanvas.style.opacity="0";
             }
         }else{
-            map.setPaintProperty(nextId,"raster-opacity",p.opacity/100);
+            map.setPaintProperty(nextId,"raster-opacity",spcoaReadRadarPrefs().opacity/100);
+            if(map.getLayer(oldId))map.setPaintProperty(oldId,"raster-opacity",0);
             await spcoaRadarLiveWaitForPaint(token);
             if(token!==spcoaRadarLiveSerial)return false;
             spcoaRadarTopClear();
@@ -15045,8 +15230,8 @@ async function spcoaRadarLiveStage(key,url,attribution,p){
                 spcoaRadarActiveKey=oldKey;
                 spcoaRadarReady=true;
                 spcoaRadarActiveLabel=oldLabel;
-                if(p.aboveFills && spcoaRadarTopReady && map.getLayer(oldId))
-                    map.setPaintProperty(oldId,"raster-opacity",0);
+                if(map.getLayer(oldId))
+                    map.setPaintProperty(oldId,"raster-opacity",p.aboveFills&&spcoaRadarTopReady?0:spcoaReadRadarPrefs().opacity/100);
             }
             spcoaRadarLivePendingKey=null;
             if(spcoaRadarLiveQueued){
@@ -15075,6 +15260,11 @@ function spcoaRadarLiveWaitForPaint(token){
 function spcoaRadarRefresh(){
     if(spcoaRadarPlayback.active){
         if(spcoaRadarPlayback.mode==="mrms_polar"){spcoaPolarSetOpacity();spcoaPolarDraw();}
+        else if(!spcoaRadarPlayback.loading){
+            const prefs=spcoaReadRadarPrefs();
+            if(map.getLayer(SPCOA_RADAR_LAYER_ID))map.setPaintProperty(SPCOA_RADAR_LAYER_ID,"raster-opacity",prefs.aboveFills&&spcoaRadarTopReady?0:prefs.opacity/100);
+            if(spcoaRadarTopReady)spcoaRadarAboveFillCanvas.style.opacity=String(prefs.opacity/100);
+        }
         return;
     } // Playback owns the radar source.
     const p=spcoaReadRadarPrefs();
@@ -15192,7 +15382,7 @@ function spcoaRadarRefresh(){
             });
             map.addLayer({
                 id:SPCOA_RADAR_LAYER_ID,type:"raster",source:SPCOA_RADAR_LAYER_ID,
-                paint:{"raster-opacity":p.opacity/100,"raster-fade-duration":0}
+                paint:{"raster-opacity":p.opacity/100,"raster-opacity-transition":{"duration":0,"delay":0},"raster-fade-duration":0}
             },spcoaRadarBeforeLayerId());
             spcoaRadarActiveKey=key;
         }else{
@@ -23334,7 +23524,9 @@ const SPCOA_CANONICAL_METRO_LABELS = Object.freeze([
     Object.freeze({shortName:"kansas", fullName:"Kansas City", latitude:39.0997,
         longitude:-94.5786, maxDistanceKm:55, cityClass:1}),
     Object.freeze({shortName:"oklahoma", fullName:"Oklahoma City", latitude:35.4676,
-        longitude:-97.5164, maxDistanceKm:65, cityClass:1})
+        longitude:-97.5164, maxDistanceKm:65, cityClass:1}),
+    Object.freeze({shortName:"st louis", fullName:"St. Louis", aliases:["saint louis","st. louis","st louis city"], latitude:38.6270,
+        longitude:-90.1994, maxDistanceKm:18, cityClass:1, displayPopulationFloor:250000})
 ]);
 function spcoaCanonicalCityMetro(feature) {
     const name=String(getCityName(feature)||"").trim().toLowerCase();
@@ -23343,7 +23535,7 @@ function spcoaCanonicalCityMetro(feature) {
     const lon=Number(point.coordinates[0]),lat=Number(point.coordinates[1]);
     if (!Number.isFinite(lon)||!Number.isFinite(lat)) return null;
     for (const metro of SPCOA_CANONICAL_METRO_LABELS) {
-        if (name!==metro.shortName && name!==metro.fullName.toLowerCase()) continue;
+        if (name!==metro.shortName && name!==metro.fullName.toLowerCase() && !metro.aliases?.includes(name)) continue;
         const dLat=(lat-metro.latitude)*111.2;
         const dLon=(lon-metro.longitude)*111.2*Math.cos(metro.latitude*Math.PI/180);
         if (Math.hypot(dLat,dLon)<=metro.maxDistanceKm) return metro;
@@ -23519,9 +23711,12 @@ function spcoaCityActiveOffice(feature) {
     if(active!=="ALL" && active!==SPCOA_CITY_FOLLOW_BORDER && active===code)return true;
     return active==="ALL" && sectorSelect?.value==="lbf" && code==="LBF";
 }
+function spcoaV288CityDisplayPopulation(feature){
+    return Math.max(spcoaReferenceCityPopulation(feature),spcoaCanonicalCityMetro(feature)?.displayPopulationFloor||0);
+}
 function cityVisibleAtZoom(feature, zoom) {
     if(HIDDEN_CITY_KEYS.has(getCityKey(feature)))return false;
-    const pop=spcoaReferenceCityPopulation(feature);
+    const pop=spcoaV288CityDisplayPopulation(feature);
     const anchor=spcoaCityActiveOffice(feature);
     const priority=spcoaV283PriorityMatch(feature,spcoaV283Priority);
     if(spcoaV283Appearance.cityMode==="priority")return priority;
@@ -23544,9 +23739,12 @@ function cityVisibleAtZoom(feature, zoom) {
 }
 function getCityPriority(feature) {
     // Higher-population places win collisions. Match major.js priority order.
-    const p=spcoaReferenceCityPopulation(feature);
+    const p=spcoaV288CityDisplayPopulation(feature);
     if(spcoaV283PriorityMatch(feature,spcoaV283Priority))return 2e9+p;
-    if(spcoaCityActiveOffice(feature))return 1e9;
+    // Explicit user priorities still win. Major population centers outrank
+    // office anchors and county seats; those retain priority among smaller towns.
+    if(p>=150000)return 1.5e9+p;
+    if(spcoaCityActiveOffice(feature))return 1e9+p;
     if(spcoaV283Appearance.cityMode==="dss"&&spcoaV283IsCountySeat(feature))return 5e8+p;
     return p + (LBF_CITY_PRIORITY_OVERRIDES.has(getCityKey(feature)) ? 1500 : 0);
 }
@@ -23555,8 +23753,8 @@ function spcoaCityInterpolate(v,x0,y0,x1,y1) {
 }
 function spcoaCityFontSize(feature, zoom) {
     const p=spcoaCityActiveOffice(feature)
-        ?Math.max(150000,spcoaReferenceCityPopulation(feature))
-        :spcoaReferenceCityPopulation(feature);
+        ?Math.max(150000,spcoaV288CityDisplayPopulation(feature))
+        :spcoaV288CityDisplayPopulation(feature);
     // Literal sizing from the provided major.js layout expressions.
     if(zoom<5)return 29;
     if(zoom<7)return spcoaCityInterpolate(p,50000,24,150000,29);
@@ -23592,7 +23790,7 @@ function spcoaV287CityImagery(){
         spcoaReadMapBackground()===SPCOA_BASEMAP_SATELLITE;
 }
 function getCityFont(feature, zoom, prefs=spcoaV287CityStyle()) {
-    const pop=spcoaReferenceCityPopulation(feature);
+    const pop=spcoaV288CityDisplayPopulation(feature);
     const major=pop>=50000 || spcoaCityActiveOffice(feature);
     const priority=spcoaV283PriorityMatch(feature,spcoaV283Priority);
     const referencePixels=spcoaCityFontSize(feature,zoom);
