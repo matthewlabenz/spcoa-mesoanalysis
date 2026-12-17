@@ -1,3 +1,4 @@
+/* V292.2: fix map-iframe scope for NBM live updates, display diagnostics and shared palettes. */
 /* V291: SHERBE derived contour overlay with 0.25 spacing, dashed 0.5/0.75, sigma 6, adjustable single color. */
 /* V290: optional Dark (Operational) solid charcoal basemap; adaptive default geography colors, existing radar palettes and V289 Graphics Studio preserved. */
 /* V289: optional map-focused Graphics Studio header, floating legends and takeaway; shared PNG/MP4 composer. */
@@ -583,7 +584,7 @@ const __MP_CHILD = __MP_PARAMS.get("mpchild") === "1";
 /* V118: A definite marker for checking whether the latest GitHub Pages asset
  * loaded in BOTH the host and the map iframe (which loads this script again).
  * Inspect in DevTools: window.__SPCOA_VIEWER_BUILD  */
-const SPCOA_VIEWER_BUILD = "V292.1"; // Optional dark operational basemap; V289 Graphics Studio retained
+const SPCOA_VIEWER_BUILD = "V292.2"; // Optional dark operational basemap; V289 Graphics Studio retained
 window.__SPCOA_VIEWER_BUILD = SPCOA_VIEWER_BUILD;
 console.info(`[SPCOA] ${SPCOA_VIEWER_BUILD} app.js loaded — ${__MP_CHILD ? "map iframe" : "multi-panel host"}`);
 
@@ -3260,13 +3261,13 @@ function spcoaL3EnsureScan(site){
             throw new Error("Latest "+site+" scan is more than 45 minutes old");
         // Ignore a scan arriving after the visitor has switched stations or
         // started historic radar playback in this map panel.
-        if(typeof spcoaRadarPlayback!=="undefined" && spcoaRadarPlayback.active)return null;
+        if(window.__spcoaRadarPlaybackState?.()?.active)return null;
         const active=spcoaReadRadarPrefs();
         if(!["single","auto"].includes(active.mode)||spcoaL3DesiredSite(active)!==site)return null;
         spcoaL3Data=spcoaNBM292Remember({site,filename:key,scan,version:++spcoaL3Version});
         spcoaL3AutoFailedUntil.delete(site);
         spcoaL3Error="";spcoaL3LastPoll=Date.now();
-        if(__MP_CHILD && typeof spcoaRadarSchedule==="function")spcoaRadarSchedule(20);
+        if(__MP_CHILD)window.__spcoaRadarSchedule?.(20);
         if(__MP_CHILD && typeof spcoaRadarPublishAutoState==="function")spcoaRadarPublishAutoState();
         return spcoaL3Data;
     })().catch(error=>{
@@ -3283,7 +3284,7 @@ function spcoaL3EnsureScan(site){
             }else{
                 console.warn("SPCOA numeric N0B unavailable",site,error);
             }
-            if(__MP_CHILD && typeof spcoaRadarSchedule==="function")spcoaRadarSchedule(40);
+            if(__MP_CHILD)window.__spcoaRadarSchedule?.(40);
         }
         return null;
     }).finally(()=>{if(spcoaL3Request?.promise===promise)spcoaL3Request=null;});
@@ -3346,14 +3347,14 @@ return {get,sample,donors,targetHour,stats:()=>({cached:[...cache.keys()].map(is
 const spcoaNBM292Versions=new Map();
 function spcoaNBM292Remember(data){spcoaNBM292Versions.set(data.version,data);while(spcoaNBM292Versions.size>3)spcoaNBM292Versions.delete(spcoaNBM292Versions.keys().next().value);return data}
 function spcoaNBM292Tag(data){return data?.nbm?`ptype:${data.nbm.valid}:${data.nbm.cycle}`:data?.ptypeRequested?'ptype:unavailable':'base'}
-function spcoaNBM292Displayed(){if(!__MP_CHILD)return null;const key=typeof spcoaRadarActiveKey==='string'?spcoaRadarActiveKey:'';const m=key.match(/\|ptype:(\d+):(\d+)/);return m?{valid:Number(m[1]),cycle:Number(m[2])}:null}
-function spcoaNBM292Label(){const p=spcoaReadRadarPrefs();if(!p.enabled||p.mode!=="auto")return "";const d=spcoaNBM292Displayed();return d?' · NBM P-Type valid '+spcoaObsFormat(new Date(d.valid))+' (estimated; unclassified = base colors)':typeof spcoaRadarActiveKey==='string'&&spcoaRadarActiveKey.includes('|ptype:unavailable')?' · NBM unavailable — base reflectivity':''}
+const SPCOA_POLAR_COLORS=Object.freeze({
+    rain:[[5,"#62fd4e"],[15,"#39cc28"],[25,"#1c6e15"],[35,"#f9cf22"],[45,"#f4741a"],[55,"#f42a1b"],[65,"#f924f1"]],
+    snow:[[5,"#67eaf8"],[15,"#4dcbf5"],[25,"#3685d4"],[35,"#2f5bc0"],[45,"#2634a8"],[55,"#6760c2"],[65,"#9f7ed7"]],
+    ice:[[5,"#d7c5f5"],[15,"#bf9bef"],[25,"#ae64e6"],[35,"#9d3cd6"],[45,"#7215a9"],[55,"#8b56b4"],[65,"#ae85c5"]],
+    freezing:[[5,"#f9bee9"],[15,"#fa90dc"],[25,"#f05cc1"],[35,"#cf1f92"],[45,"#941365"],[55,"#c57592"],[65,"#eec4d4"]]
+});
 let spcoaNBM292Lut=null;
 function spcoaNBM292Color(data,lon,lat,dbz,base){if(!data?.nbm||dbz<5)return base;const c=spcoaNBM292.sample(data.nbm,lon,lat);if(!c)return base;if(!spcoaNBM292Lut){spcoaNBM292Lut=['rain','snow','ice','freezing'].map(key=>Array.from({length:256},(_,i)=>spcoaRadarInterpolatePalette(SPCOA_POLAR_COLORS[key],Math.max(5,Math.min(65,(i-2)*.5-32)))))}const rgb=spcoaNBM292Lut[c.winner][Math.max(0,Math.min(255,Math.round((dbz+32)*2+2)))];return [rgb[0],rgb[1],rgb[2],base[3]]}
-// Nonblocking live lookup. Keep the previous image visible while model data
-// loads; on completion publish a fresh scan revision, not a mutated tile cache.
-function spcoaNBM292Live(data,requested){if(!data)return;if(!requested){if(data.ptypeRequested)spcoaL3Data=spcoaNBM292Remember({...data,ptypeRequested:false,nbm:null,nbmPending:false,nbmRetryAt:0,version:++spcoaL3Version});return}if(!data.ptypeRequested){data=spcoaL3Data=spcoaNBM292Remember({...data,ptypeRequested:true,nbm:null,nbmPending:false,nbmRetryAt:0,version:++spcoaL3Version})}if(data.nbm||data.nbmPending||Date.now()<(data.nbmRetryAt||0))return;data.nbmPending=true;spcoaNBM292.get(data.scan.date.getTime()).then(nbm=>{if(spcoaL3Data!==data||spcoaRadarPlayback.active||!spcoaReadRadarPrefs().nexradPtype)return;if(nbm){spcoaL3Data=spcoaNBM292Remember({...data,nbm,nbmPending:false,version:++spcoaL3Version});spcoaRadarSchedule(20)}else{data.nbmPending=false;data.nbmRetryAt=Date.now()+60000}}).finally(()=>{data.nbmPending=false})}
-window.__SPCOA_NBM_PTYPE_STATE=()=>({build:SPCOA_VIEWER_BUILD,prefs:spcoaReadRadarPrefs(),displayed:spcoaNBM292Displayed(),cache:spcoaNBM292.stats(),activeKey:!__MP_CHILD?null:spcoaRadarActiveKey});
 
 async function spcoaL3TileBytes(url,signal){
     const match=/^spcoa-level3-n0b:\/\/tile\/(\d+)\/(\d+)\/(\d+)\/(\d+)$/.exec(url);
@@ -14591,6 +14592,32 @@ function spcoaRadarValidLabel(p,site,singleReady){
     return "National Mosaic · "+(spcoaObsRecent(spcoaRadarMosaicTime,1)?"Latest: "+spcoaObsFormat(spcoaRadarMosaicTime):
         spcoaRadarMosaicTimeChecked?"Live · time unavailable":"Checking time...");
 }
+function spcoaNBM292Displayed(){if(!__MP_CHILD)return null;const key=typeof spcoaRadarActiveKey==='string'?spcoaRadarActiveKey:'';const m=key.match(/\|ptype:(\d+):(\d+)/);return m?{valid:Number(m[1]),cycle:Number(m[2])}:null}
+function spcoaNBM292Label(){const p=spcoaReadRadarPrefs();if(!p.enabled||p.mode!=="auto")return "";const d=spcoaNBM292Displayed();return d?' · NBM P-Type valid '+spcoaObsFormat(new Date(d.valid))+' (estimated; unclassified = base colors)':typeof spcoaRadarActiveKey==='string'&&spcoaRadarActiveKey.includes('|ptype:unavailable')?' · NBM unavailable — base reflectivity':''}
+// Child-owned live NBM update. The active playback and radar key are lexical
+// bindings of this map iframe, never globals of the parent script.
+function spcoaNBM292Live(data,requested){
+    if(!data)return;
+    if(!requested){
+        if(data.ptypeRequested)spcoaL3Data=spcoaNBM292Remember({...data,ptypeRequested:false,nbm:null,nbmPending:false,nbmRetryAt:0,version:++spcoaL3Version});
+        return;
+    }
+    if(!data.ptypeRequested)data=spcoaL3Data=spcoaNBM292Remember({...data,ptypeRequested:true,nbm:null,nbmPending:false,nbmRetryAt:0,version:++spcoaL3Version});
+    if(data.nbm||data.nbmPending||Date.now()<(data.nbmRetryAt||0))return;
+    data.nbmPending=true;
+    return spcoaNBM292.get(data.scan.date.getTime()).then(nbm=>{
+        const p=spcoaReadRadarPrefs();
+        if(spcoaL3Data!==data||spcoaRadarPlayback.active||!p.enabled||p.mode!=="auto"||!p.nexradPtype)return;
+        if(nbm){
+            spcoaL3Data=spcoaNBM292Remember({...data,nbm,nbmPending:false,version:++spcoaL3Version});
+            spcoaRadarSchedule(20);
+        }else data.nbmRetryAt=Date.now()+60000;
+    }).catch(error=>{
+        data.nbmRetryAt=Date.now()+60000;
+        console.warn("[SPCOA NBM] live classification update failed",error);
+    }).finally(()=>{data.nbmPending=false;});
+}
+window.__SPCOA_NBM_PTYPE_STATE=()=>({build:SPCOA_VIEWER_BUILD,prefs:spcoaReadRadarPrefs(),displayed:spcoaNBM292Displayed(),cache:spcoaNBM292.stats(),activeKey:spcoaRadarActiveKey,pending:!!spcoaL3Data?.nbmPending});
 function spcoaNBM292UpdateLegend(){
     if(!__MP_CHILD)return;const root=spcoaPolarLegendElement();if(!root)return;
     if(spcoaReadRadarPrefs().mode==='mrms_polar')return;
@@ -14935,12 +14962,7 @@ function spcoaMrmsRemoveLayers(){
 const SPCOA_POLAR_LAYER_ID="spcoa-mrms-ptype-four-color";
 const SPCOA_POLAR_POLL_MS=60000;
 const SPCOA_POLAR_RETRY_MS=15000;
-const SPCOA_POLAR_COLORS=Object.freeze({
-    rain:[[5,"#62fd4e"],[15,"#39cc28"],[25,"#1c6e15"],[35,"#f9cf22"],[45,"#f4741a"],[55,"#f42a1b"],[65,"#f924f1"]],
-    snow:[[5,"#67eaf8"],[15,"#4dcbf5"],[25,"#3685d4"],[35,"#2f5bc0"],[45,"#2634a8"],[55,"#6760c2"],[65,"#9f7ed7"]],
-    ice:[[5,"#d7c5f5"],[15,"#bf9bef"],[25,"#ae64e6"],[35,"#9d3cd6"],[45,"#7215a9"],[55,"#8b56b4"],[65,"#ae85c5"]],
-    freezing:[[5,"#f9bee9"],[15,"#fa90dc"],[25,"#f05cc1"],[35,"#cf1f92"],[45,"#941365"],[55,"#c57592"],[65,"#eec4d4"]]
-});
+
 const SPCOA_POLAR_CATEGORIES=[
     {key:"rain",label:"Rain"},{key:"snow",label:"Snow"},
     {key:"ice",label:"Ice pellets"},{key:"freezing",label:"Freezing rain"}
@@ -15527,6 +15549,7 @@ function spcoaRadarSchedule(ms=80){
     clearTimeout(spcoaRadarRefreshTimer);
     spcoaRadarRefreshTimer=setTimeout(spcoaRadarRefresh,ms);
 }
+window.__spcoaRadarSchedule=spcoaRadarSchedule;
 // V205: PNG export must await *both* NOAA WMS layers, rather than the old
 // single NEXRAD raster ID; never save a half-loaded MRMS classification.
 async function spcoaMrmsWaitForMapTiles(timeoutMs=12000){
@@ -30449,6 +30472,7 @@ window.setInterval(()=>{if (!document.hidden) spcoaV120UpdateStatus();},60000);
     // not the requested mode (which can fall back to original IEM colors).
     function spcoaV240RadarLegendSpec(prefs,key){
         if(!prefs?.enabled || !key || !['mosaic','auto','single'].includes(prefs.mode))return null;
+        if(/\|ptype:\d+:\d+/.test(key))return null; // Four-type legend supplied separately.
         const local=key.startsWith('n0b|') || key.startsWith('playback|auto|');
         const mosaic=key.startsWith('iem-n0q|') || key.startsWith('playback|mosaic|');
         if(!local&&!mosaic)return null;
