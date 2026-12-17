@@ -1,3 +1,5 @@
+/* V299: remove Help disclaimer and footer creator credits; keep creator credit at top. */
+/* V298: remove visible sector and custom-start controls; defensive sidebar branding cleanup. */
 /* V297: sole personal viewer credit, no office logos or staff affiliation in any export layout. */
 /* V296: independent viewer; remove feedback form, official branding, and stored Studio branding. Retain data attribution. */
 /* V295: GIF export for radar/satellite and Graphics Studio; shared palette, bounded full-timeline captures, no changes to meteorological rendering. */
@@ -583,9 +585,43 @@ const __MP_CHILD = __MP_PARAMS.get("mpchild") === "1";
 /* V118: A definite marker for checking whether the latest GitHub Pages asset
  * loaded in BOTH the host and the map iframe (which loads this script again).
  * Inspect in DevTools: window.__SPCOA_VIEWER_BUILD  */
-const SPCOA_VIEWER_BUILD = "V297"; // Optional dark operational basemap; V289 Graphics Studio retained
+const SPCOA_VIEWER_BUILD = "V299"; // Optional dark operational basemap; V289 Graphics Studio retained
 window.__SPCOA_VIEWER_BUILD = SPCOA_VIEWER_BUILD;
 console.info(`[SPCOA] ${SPCOA_VIEWER_BUILD} app.js loaded — ${__MP_CHILD ? "map iframe" : "multi-panel host"}`);
+
+// V298: also sanitize the legacy HTML shell when a browser serves an older copy.
+// Keep sector-select attached for the existing host/child map and preset logic.
+function spcoaV298CleanSidebar() {
+    const header = document.querySelector("#sidebar .sidebar-header");
+    if (header) {
+        const row = header.querySelector(".brand-row");
+        if (row) {
+            const creator = document.createElement("div");
+            creator.className = "creator";
+            const label = document.createElement("strong");
+            label.textContent = "Developed by:";
+            const name = document.createElement("strong");
+            name.className = "name";
+            name.textContent = "Matthew Labenz";
+            creator.append(label, name);
+            row.replaceChildren(creator);
+        }
+    }
+    document.querySelectorAll("#sidebar .credit").forEach(node => node.remove());
+    document.querySelectorAll('link[rel~="icon"]').forEach(node => {
+        if (/(?:nws|noaa)/i.test(node.getAttribute("href") || "")) node.remove();
+    });
+    const select = document.getElementById("sector-select");
+    const card = select?.closest(".sector");
+    if (card) {
+        card.hidden = true;
+        card.style.setProperty("display", "none", "important");
+    }
+    for (const id of ["start-view-actions", "custom-domain-controls", "saved-start-view-note"]) {
+        document.getElementById(id)?.remove();
+    }
+}
+spcoaV298CleanSidebar();
 
 /* Per-browser saved starting view and named custom domains.
  * Preset sectors remain static. No backend or account storage is used. */
@@ -4705,7 +4741,7 @@ function spcoaV158InstallAboutHelp() {
             <p>The viewer allows users to overlay and compare a variety of meteorological fields, including synoptic-scale, thermodynamic, kinematic, severe weather, and winter weather parameters. These capabilities provide a more comprehensive view of the atmospheric environment and help users identify and analyze important meteorological features. Additional features include satellite imagery, NEXRAD base reflectivity, interactive soundings and hodographs, and multi-panel displays for comparing different parameters simultaneously.</p>
             <p>Drawing and annotation tools are also available to highlight meteorological features, with options to export maps and animations.</p>
             <p>The SPCOA Mesoscale Analysis Viewer is under continued development, with additional meteorological parameters, visualization tools, and features being added.</p>
-            <div class="spcoa-v158-credit"><strong>Developed by:</strong> Matthew Labenz<br><span>Independent visualization tool; not an official government website.</span></div>
+            <div class="spcoa-v158-credit"><strong>Developed by:</strong> Matthew Labenz</div>
           </div>
           <div id="spcoa-v158-help" role="tabpanel" aria-labelledby="spcoa-v158-tab-help" hidden>
             <h3>Using the SPCOA Mesoscale Analysis Viewer</h3>
@@ -5263,148 +5299,11 @@ if (!__MP_CHILD) {
         const parameterScope = document.getElementById("parameter-scope");
         const drawingScope = document.getElementById("drawing-scope");
 
-        /* Named custom sectors live next to the original preset domain options. */
-        (function installPersonalDomainsControls() {
-            const select = document.getElementById("sector-select");
-            const sectorCard = select && select.closest(".sector");
-            if (!sectorCard || sectorCard.querySelector("#start-view-actions")) return;
-            refreshSpcoaSectorOptions(select);
-            select.value = spcoaInitialSectorValue(select);
-
-            const makeButton = (id, label) => {
-                const b = document.createElement("button");
-                b.type = "button"; b.id = id; b.textContent = label;
-                b.style.cssText = "min-width:0;border:1px solid #52738b;border-radius:4px;" +
-                    "background:#203e53;color:#eef6fb;padding:7px 6px;" +
-                    "font:600 11px Inter,Arial,sans-serif;cursor:pointer;";
-                return b;
-            };
-            const actions = document.createElement("div");
-            actions.id = "start-view-actions";
-            actions.style.cssText = "display:flex;gap:6px;margin-top:9px;";
-            const saveStart = makeButton("save-start-view", "Set As Start View");
-            const resetStart = makeButton("reset-start-view", "Reset Start");
-            saveStart.style.flex = "1";
-            actions.append(saveStart, resetStart);
-
-            const customControls = document.createElement("div");
-            customControls.id = "custom-domain-controls";
-            customControls.style.cssText = "display:flex;flex-direction:column;gap:6px;margin-top:10px;";
-            const input = document.createElement("input");
-            input.id = "custom-domain-name";
-            input.type = "text"; input.maxLength = 48;
-            input.placeholder = "Name this map view...";
-            input.setAttribute("aria-label", "Custom domain name");
-            input.style.cssText = "width:100%;box-sizing:border-box;border:1px solid #52738b;" +
-                "border-radius:4px;background:#132c3d;color:#fff;padding:8px;font:12px Inter,Arial,sans-serif;";
-            const customButtons = document.createElement("div");
-            customButtons.style.cssText = "display:flex;gap:6px;";
-            const saveDomain = makeButton("save-custom-domain", "Save Custom Domain");
-            saveDomain.style.flex = "1";
-            const deleteDomain = makeButton("delete-custom-domain", "Delete Selected");
-            customButtons.append(saveDomain, deleteDomain);
-            customControls.append(input, customButtons);
-
-            const note = document.createElement("div");
-            note.id = "saved-start-view-note";
-            note.setAttribute("role", "status");
-            note.style.cssText = "margin-top:7px;color:#9fb7c9;font-size:10.5px;line-height:1.4;";
-            const updateNote = message => {
-                const saved = readSpcoaStartView();
-                const savedLabel = Array.from(select.options).find(o => o.value === saved?.sectorId)?.textContent;
-                note.textContent = message || (saved
-                    ? `Start view: ${savedLabel || "My Saved Start View"} (on this browser).`
-                    : "Start view: LBF CWA. Saved domains are private to this browser.");
-            };
-            const activeSnapshot = () => {
-                try {
-                    const w = panels[activePanel]?.frame?.contentWindow;
-                    return typeof w?.__mpGetDomainSnapshot === "function" ? w.__mpGetDomainSnapshot() : null;
-                } catch (_) { return null; }
-            };
-            const refreshAllSelectors = () => {
-                refreshSpcoaSectorOptions(select);
-                for (const panel of panels) {
-                    try { panel.frame.contentWindow.__mpRefreshSectorOptions?.(); } catch (_) {}
-                }
-            };
-            const selectEveryPanel = value => {
-                refreshAllSelectors();
-                if (Array.from(select.options).some(o => o.value === value)) select.value = value;
-                for (const panel of panels) {
-                    try {
-                        const childSelect = panel.frame.contentDocument?.getElementById("sector-select");
-                        if (childSelect && Array.from(childSelect.options).some(o => o.value === value)) childSelect.value = value;
-                    } catch (_) {}
-                }
-            };
-
-            saveDomain.addEventListener("click", () => {
-                const name = input.value.trim();
-                if (!name) { updateNote("Enter a name for this custom domain first."); input.focus(); return; }
-                const snapshot = activeSnapshot();
-                if (!snapshot) { updateNote("Wait until the map finishes moving, then try again."); return; }
-                const domains = readSpcoaCustomDomains();
-                if (domains.length >= SPCOA_CUSTOM_DOMAIN_LIMIT) {
-                    updateNote("40-domain limit reached. Delete one before saving another."); return;
-                }
-                const id = "custom:" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 10);
-                const domain = validateSpcoaDomain({id, name, ...snapshot});
-                if (!domain) { updateNote("Could not save this extent. Try a smaller map region."); return; }
-                try {
-                    localStorage.setItem(SPCOA_CUSTOM_DOMAINS_KEY, JSON.stringify([...domains, domain]));
-                } catch (_) { updateNote("Browser storage is unavailable or full."); return; }
-                selectEveryPanel(id);
-                input.value = "";
-                updateNote(`Saved “${domain.name}” in My Custom Domains. Use Set As Start View to open here next time.`);
-            });
-            input.addEventListener("keydown", e => {
-                if (e.key === "Enter") { e.preventDefault(); saveDomain.click(); }
-            });
-            deleteDomain.addEventListener("click", () => {
-                const id = select.value;
-                const domain = readSpcoaCustomDomains().find(d => d.id === id);
-                if (!domain) { updateNote("Select a domain under My Custom Domains to delete it."); return; }
-                if (!window.confirm(`Delete custom domain “${domain.name}” from this browser?`)) return;
-                try {
-                    localStorage.setItem(SPCOA_CUSTOM_DOMAINS_KEY,
-                        JSON.stringify(readSpcoaCustomDomains().filter(d => d.id !== id)));
-                    const saved = readSpcoaStartView();
-                    if (saved?.sectorId === id) localStorage.removeItem(SPCOA_START_VIEW_KEY);
-                } catch (_) { updateNote("Could not update browser storage."); return; }
-                selectEveryPanel("lbf");
-                select.dispatchEvent(new Event("change", {bubbles: true}));
-                updateNote(`Deleted “${domain.name}”.`);
-            });
-            saveStart.addEventListener("click", () => {
-                const snapshot = activeSnapshot();
-                const view = validateSpcoaStartView(snapshot);
-                if (!view) { updateNote("Wait until the map finishes moving, then try again."); return; }
-                const selectedId = select.value;
-                const domain = readSpcoaCustomDomains().find(d => d.id === selectedId);
-                let presetMatch = null;
-                try {
-                    const w = panels[activePanel]?.frame?.contentWindow;
-                    presetMatch = w?.__mpGetMatchedPresetSector?.() || null;
-                } catch (_) {}
-                view.sectorId = (domain && spcoaCameraMatches(view, domain))
-                    ? domain.id : (presetMatch || SPCOA_SAVED_VIEW_OPTION);
-                try { localStorage.setItem(SPCOA_START_VIEW_KEY, JSON.stringify(view)); }
-                catch (_) { updateNote("Browser storage unavailable; couldn't save start view."); return; }
-                selectEveryPanel(view.sectorId);
-                const label = Array.from(select.options).find(o => o.value === view.sectorId)?.textContent;
-                updateNote(`Starting view saved${label ? ` as “${label}”` : ""}.`);
-            });
-            resetStart.addEventListener("click", () => {
-                try { localStorage.removeItem(SPCOA_START_VIEW_KEY); }
-                catch (_) { updateNote("Browser storage unavailable."); return; }
-                selectEveryPanel("lbf");
-                select.dispatchEvent(new Event("change", {bubbles: true}));
-                updateNote("Starting view reset to LBF CWA. Custom domains are preserved.");
-            });
-            sectorCard.append(actions, customControls, note);
-            updateNote();
-        })();
+        // V298: no visible sector/custom-domain controls. Keep the internal
+        // selector initialized for map and multi-panel preset compatibility.
+        const internalSectorSelect = document.getElementById("sector-select");
+        refreshSpcoaSectorOptions(internalSectorSelect);
+        if (internalSectorSelect) internalSectorSelect.value = spcoaInitialSectorValue(internalSectorSelect);
         window.addEventListener("storage", event => {
             if (event.key === SPCOA_CUSTOM_DOMAINS_KEY || event.key === SPCOA_START_VIEW_KEY) {
                 refreshSpcoaSectorOptions(document.getElementById("sector-select"));
@@ -7198,7 +7097,7 @@ if (!__MP_CHILD) {
                 const text=prefix+[time,...items].join('  |  ');
                 footerLines.push(...spcoaV232Wrap(ctx,text,W-2*pad));
             }
-            footerLines.push('SPCOA Mesoanalysis · 3-km HRRR-based guidance · Visualization by Matthew Labenz');
+            footerLines.push('SPCOA Mesoanalysis · 3-km HRRR-based guidance');
             const footerH=footerLines.length*footerStep+2*footerPad;
             const H=fit?(settings.compactFrameHeight||Math.ceil(headerH+naturalH+footerH)):fixedH;
             const available=H-headerH-footerH;
@@ -7225,6 +7124,11 @@ if (!__MP_CHILD) {
                 right-=brandW+px(18);
             }
             if(brandLines.length||logos.length){ctx.fillStyle='rgba(255,255,255,.38)';ctx.fillRect(right,px(17),px(1),headerH-px(34));right-=px(18);}
+            // Personal credit belongs in the header, never the footer.
+            const creatorW=Math.min(px(245),Math.round(W*.26));
+            ctx.textAlign='right';ctx.textBaseline='middle';ctx.fillStyle=muted;ctx.font=font(px(17),600);
+            ctx.fillText('Visualization by Matthew Labenz',right,headerH/2,creatorW);
+            right-=creatorW+px(16);
             const room=Math.max(px(100),right-pad);
             const headline=String(settings.title||'').trim();
             const subtitle=String(settings.subtitle||'').trim();
@@ -7335,11 +7239,11 @@ if (!__MP_CHILD) {
                 const creditH=Math.max(24,Math.round(map.width*.022));
                 output.width=map.width;output.height=map.height+creditH;
                 const ctx=output.getContext('2d',{alpha:false});
-                ctx.drawImage(map,0,0);
-                ctx.fillStyle=theme.bg;ctx.fillRect(0,map.height,output.width,creditH);
+                ctx.drawImage(map,0,creditH);
+                ctx.fillStyle=theme.bg;ctx.fillRect(0,0,output.width,creditH);
                 ctx.fillStyle=theme.ink;ctx.textAlign='center';ctx.textBaseline='middle';
                 ctx.font=`600 ${Math.max(12,Math.round(creditH*.53))}px Arial, sans-serif`;
-                ctx.fillText('Visualization by Matthew Labenz',output.width/2,map.height+creditH/2,output.width-16);return;
+                ctx.fillText('Visualization by Matthew Labenz',output.width/2,creditH/2,output.width-16);return;
             }
             const fit=settings.format==='fit'||settings.format==='fitHD';
             let [W,H]=spcoaV232Formats[settings.format]||spcoaV232Formats.wide;
@@ -7376,9 +7280,10 @@ if (!__MP_CHILD) {
                 if(secondary){ctx.font=secondary.font;maxText=Math.max(maxText,...secondary.lines.map(t=>ctx.measureText(t).width));}
                 brand.width=Math.min(inner,Math.ceil(maxText+Math.round(34*s)));
             }
-            const top=[brandBar,title,sub,time,takeaway,brand].filter(b=>b?.edge==='top');
+            const creator=block('Visualization by Matthew Labenz',17,600,1.15,1,'top-center',theme.muted);
+            const top=[creator,brandBar,title,sub,time,takeaway,brand].filter(b=>b?.edge==='top');
             const bottom=[title,sub,takeaway,brand].filter(b=>b?.edge==='bottom');
-            const credit=block('SPCOA Mesoanalysis · 3-km HRRR-based guidance · Visualization by Matthew Labenz',17,500,1.15,1,'bottom-center',theme.muted);
+            const credit=block('SPCOA Mesoanalysis · 3-km HRRR-based guidance',17,500,1.15,1,'bottom-center',theme.muted);
             bottom.push(credit);
             if(brandBar?.edge==='bottom')bottom.push(brandBar);
             const total=bs=>bs.reduce((sum,b)=>sum+b.height+gap,0);
@@ -29291,9 +29196,6 @@ function spcoaPlanExportFooter(outW, options = {}) {
     const swatchW = unit(full ? 34 : 27);
     const swatchGap = unit(full ? 12 : 9);
     const swatchLineW = unit(full ? 7 : 6);
-    const creditFontSize = unit(16);
-    const creditTop = unit(3);
-    const creditBottom = unit(7);
     const maxLineWidth = Math.max(1, outW - marginX * 2);
     const measureCtx = document.createElement("canvas").getContext("2d");
     measureCtx.font = `650 ${fontSize}px Inter, "Segoe UI", Arial, sans-serif`;
@@ -29329,8 +29231,7 @@ function spcoaPlanExportFooter(outW, options = {}) {
     }
     if (row.length) rows.push({ entries: row, width: usedWidth });
     if (!rows.length) rows.push({ entries: [], width: 0 });
-    const footerH = padY * 2 + rows.length * rowHeight +
-        (!full ? creditTop + creditFontSize + creditBottom : 0);
+    const footerH = padY * 2 + rows.length * rowHeight;
 
     return {
         height: footerH,
@@ -29386,14 +29287,6 @@ function spcoaPlanExportFooter(outW, options = {}) {
             ctx.font = `500 ${Math.max(unit(10), Math.round(fontSize * 0.59))}px Arial, sans-serif`;
             ctx.fillText(SPCOA_VIEWER_BUILD, outW - unit(8),
                 footerY + footerH - Math.max(unit(7), Math.round(fontSize * 0.28)));
-            if (!full) {
-                ctx.fillStyle = "#66727c";
-                ctx.font = `500 ${creditFontSize}px Inter, "Segoe UI", Arial, sans-serif`;
-                ctx.textAlign = "center";
-                const creditY = footerY + padY * 2 + rows.length * rowHeight +
-                    creditTop + creditFontSize / 2;
-                ctx.fillText("Visualization by Matthew Labenz", outW / 2, creditY);
-            }
             ctx.restore();
         }
     };
