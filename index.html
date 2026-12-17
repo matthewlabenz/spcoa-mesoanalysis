@@ -306,7 +306,7 @@ body.mp-child.mp-layout-4 .legend-label{top:0}
   </div>
 </div></div>
 </div>
-<script src="https://unpkg.com/maplibre-gl@5.11.0/dist/maplibre-gl.js"></script><script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script><script src="https://cdn.jsdelivr.net/npm/gif.js.optimized@1.0.1/dist/gif.js"></script><script src="app.js?v=299"></script>
+<script src="https://unpkg.com/maplibre-gl@5.11.0/dist/maplibre-gl.js"></script><script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script><script src="https://cdn.jsdelivr.net/npm/gif.js.optimized@1.0.1/dist/gif.js"></script><script src="app.js?v=300"></script>
 <script>
 (function(){"use strict";const select=document.getElementById("field-select");const rows=[...document.querySelectorAll(".field-choice")];function sync(){rows.forEach(r=>r.classList.toggle("active",r.dataset.field===select.value))}rows.forEach(row=>row.addEventListener("click",()=>{const v=row.dataset.field;if(![...select.options].some(o=>o.value===v))return;select.value=v;select.dispatchEvent(new Event("change",{bubbles:true}));sync()}));select.addEventListener("change",sync);sync()})();
 </script>
