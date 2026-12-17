@@ -1,3 +1,5 @@
+/* V294: Literal backend SHERBE equation; optional contour diagnostic logging. Radar unchanged. */
+/* V293: Preserve genuine SHERBE no-data through contour smoothing; V292.4 radar unchanged. */
 /* V292.4: NEXRAD rain/mix/snow classification with transition overlap; MRMS remains four-type. */
 /* V291: SHERBE derived contour overlay with 0.25 spacing, dashed 0.5/0.75, sigma 6, adjustable single color. */
 /* V290: optional Dark (Operational) solid charcoal basemap; adaptive default geography colors, existing radar palettes and V289 Graphics Studio preserved. */
@@ -584,7 +586,7 @@ const __MP_CHILD = __MP_PARAMS.get("mpchild") === "1";
 /* V118: A definite marker for checking whether the latest GitHub Pages asset
  * loaded in BOTH the host and the map iframe (which loads this script again).
  * Inspect in DevTools: window.__SPCOA_VIEWER_BUILD  */
-const SPCOA_VIEWER_BUILD = "V292.4"; // Optional dark operational basemap; V289 Graphics Studio retained
+const SPCOA_VIEWER_BUILD = "V294"; // Optional dark operational basemap; V289 Graphics Studio retained
 window.__SPCOA_VIEWER_BUILD = SPCOA_VIEWER_BUILD;
 console.info(`[SPCOA] ${SPCOA_VIEWER_BUILD} app.js loaded — ${__MP_CHILD ? "map iframe" : "multi-panel host"}`);
 
@@ -22256,7 +22258,7 @@ function getLclColor(value) {
 
 
 
-function smoothContourGrid(grid, columns, rows, sigma = 2.0) {
+function smoothContourGrid(grid, columns, rows, sigma = 2.0, preserveMissing = false) {
 
     /*
      * True separable Gaussian smoothing of the sampled screen-space grid.
@@ -22336,6 +22338,9 @@ function smoothContourGrid(grid, columns, rows, sigma = 2.0) {
         }
     }
 
+    if (preserveMissing) {
+        for (let i=0; i<source.length; i++) if (!Number.isFinite(source[i])) output[i]=NaN;
+    }
     return output;
 }
 
@@ -22363,7 +22368,7 @@ function spcoaBuildContourWorkerSource() {
             try {
                 const base = new Float32Array(d.gridBuffer);
                 const values = d.sigma > 0
-                    ? smoothContourGrid(base,d.columns,d.rows,d.sigma) : base;
+                    ? smoothContourGrid(base,d.columns,d.rows,d.sigma,d.preserveMissing) : base;
                 const results = [], transfers = [];
                 for (const level of d.levels) {
                     const segments = [];
@@ -22445,7 +22450,7 @@ function spcoaGetContourWorker() {
         return null;
     }
 }
-async function spcoaBuildContourGeometryWorker(grid,columns,rows,step,levels,sigma,smoothGeometry) {
+async function spcoaBuildContourGeometryWorker(grid,columns,rows,step,levels,sigma,smoothGeometry,preserveMissing=false) {
     if (!levels.length || columns*rows < 1000) return null;
     const worker=spcoaGetContourWorker();
     if (!worker) return null;
@@ -22456,7 +22461,7 @@ async function spcoaBuildContourGeometryWorker(grid,columns,rows,step,levels,sig
             spcoaContourWorkerPending.set(id,{resolve,reject});
             try {
                 worker.postMessage({id,gridBuffer:copy.buffer,columns,rows,step,
-                    levels,sigma,smoothGeometry},[copy.buffer]);
+                    levels,sigma,smoothGeometry,preserveMissing},[copy.buffer]);
             } catch(error) {
                 spcoaContourWorkerPending.delete(id);
                 reject(error);
@@ -22672,6 +22677,17 @@ async function renderContourField(
         useGaussianContourSmoothing ? (definition.contourSigma ?? 2.0) :
         ((field === "dcape" || field === "warm_cloud_depth" ||
           field === "freezing_level_height") ? 1.0 : 0.0);
+    // Opt-in SHERBE diagnostics; set localStorage SPCOA_SHERBE_DEBUG=1 and reload.
+    let sherbeDebug = false;
+    if (field === "sherbe_contours") {
+        try { sherbeDebug = localStorage.getItem("SPCOA_SHERBE_DEBUG") === "1"; } catch (_) {}
+        if (sherbeDebug) {
+            let finite = 0;
+            for (const v of values) if (Number.isFinite(v)) finite++;
+            console.info("[SPCOA SHERBE] sampled grid", {columns,rows,step,finite,missing:values.length-finite,
+                minimumValue,maximumValue,contourSigma,encoding:metadata.encoding});
+        }
+    }
     // Delay local smoothing until we know whether the worker is available.
     let contourValues = null;
 
@@ -22808,11 +22824,11 @@ async function renderContourField(
     const smoothGeometryInWorker =
         definition.smoothGeometry === true || definition.compositeContour === true || definition.notebookExact === true;
     const workerGeometry = await spcoaBuildContourGeometryWorker(
-        values,columns,rows,step,levelsToRender,contourSigma,smoothGeometryInWorker);
+        values,columns,rows,step,levelsToRender,contourSigma,smoothGeometryInWorker,field === "sherbe_contours");
     if (generation !== contourRenderGeneration) return;
     if (!workerGeometry) {
         contourValues = contourSigma > 0
-            ? smoothContourGrid(values,columns,rows,contourSigma) : values;
+            ? smoothContourGrid(values,columns,rows,contourSigma,field === "sherbe_contours") : values;
     }
 
     const metadataColorScheme =
@@ -23143,6 +23159,20 @@ async function renderContourField(
                 })
                 : stitchContourSegments(levelSegments);
 
+            if (sherbeDebug) {
+                let closed=0,open=0,nearViewport=0;
+                for (const line of polylines) {
+                    if (!line || line.length<2) continue;
+                    const a=line[0], b=line[line.length-1];
+                    if (contourPointKey(a)===contourPointKey(b)) closed++;
+                    else {
+                        open++;
+                        const edge=p=>p.x<=step||p.y<=step||p.x>=width-step||p.y>=height-step;
+                        if (edge(a)||edge(b)) nearViewport++;
+                    }
+                }
+                console.info("[SPCOA SHERBE] contour geometry", {level,closed,open,nearViewport,interiorOpen:open-nearViewport});
+            }
             for (const rawLine of polylines) {
 
                 if (!rawLine || rawLine.length < 2) {
