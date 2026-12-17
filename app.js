@@ -1,4 +1,4 @@
-/* V292.2: fix map-iframe scope for NBM live updates, display diagnostics and shared palettes. */
+/* V292.4: NEXRAD rain/mix/snow classification with transition overlap; MRMS remains four-type. */
 /* V291: SHERBE derived contour overlay with 0.25 spacing, dashed 0.5/0.75, sigma 6, adjustable single color. */
 /* V290: optional Dark (Operational) solid charcoal basemap; adaptive default geography colors, existing radar palettes and V289 Graphics Studio preserved. */
 /* V289: optional map-focused Graphics Studio header, floating legends and takeaway; shared PNG/MP4 composer. */
@@ -584,7 +584,7 @@ const __MP_CHILD = __MP_PARAMS.get("mpchild") === "1";
 /* V118: A definite marker for checking whether the latest GitHub Pages asset
  * loaded in BOTH the host and the map iframe (which loads this script again).
  * Inspect in DevTools: window.__SPCOA_VIEWER_BUILD  */
-const SPCOA_VIEWER_BUILD = "V292.2"; // Optional dark operational basemap; V289 Graphics Studio retained
+const SPCOA_VIEWER_BUILD = "V292.4"; // Optional dark operational basemap; V289 Graphics Studio retained
 window.__SPCOA_VIEWER_BUILD = SPCOA_VIEWER_BUILD;
 console.info(`[SPCOA] ${SPCOA_VIEWER_BUILD} app.js loaded — ${__MP_CHILD ? "map iframe" : "multi-panel host"}`);
 
@@ -3320,7 +3320,18 @@ function decodeGRIB(buf){const a=new Uint8Array(buf),d=new DataView(buf);assert(
 }
 function mapper(g){const rad=Math.PI/180,lon=x=>((x+180)%360+360)%360-180,phi1=g.latin1*rad,phi2=g.latin2*rad,t=p=>Math.tan(Math.PI/4+p/2),n=Math.abs(phi1-phi2)<1e-10?Math.sin(phi1):Math.log(Math.cos(phi1)/Math.cos(phi2))/Math.log(t(phi2)/t(phi1)),F=Math.cos(phi1)*t(phi1)**n/n,r0=g.radius*F/t(g.lad*rad)**n;function project(lonDeg,lat){const r=g.radius*F/t(lat*rad)**n,theta=n*lon(lonDeg-g.lov)*rad;return [r*Math.sin(theta),r0-r*Math.cos(theta)]}const origin=project(g.lon1,g.lat1);return (lon,lat)=>{const [x,y]=project(lon,lat);return [(x-origin[0])/(g.dx*((g.scan&128)?-1:1)),(y-origin[1])/(g.dy*((g.scan&64)?1:-1))]}}
 function probsAt(grids,xy){const [x,y]=xy,{nx,ny}=grids[0].g;if(x<0||y<0||x>nx-1||y>ny-1)return null;const ix=Math.min(nx-2,Math.floor(x)),iy=Math.min(ny-2,Math.floor(y)),tx=x-ix,ty=y-iy,idx=[iy*nx+ix,iy*nx+ix+1,(iy+1)*nx+ix,(iy+1)*nx+ix+1],w=[(1-tx)*(1-ty),tx*(1-ty),(1-tx)*ty,tx*ty];let p=[0,0,0,0],totalWeight=0;for(let j=0;j<4;j++){if(!w[j]||!grids.every(f=>Number.isFinite(f.values[idx[j]])))continue;for(let k=0;k<4;k++)p[k]+=Math.max(0,grids[k].values[idx[j]])*w[j];totalWeight+=w[j]}if(totalWeight<0.5)return null;return p.map(v=>v/totalWeight)}
-function classify(p,minimum=.05,scale=100){if(!p)return null;const sum=p.reduce((a,b)=>a+b,0);if(sum<minimum*scale||sum<=0)return null;const q=p.map(v=>v/sum),winner=q.indexOf(Math.max(...q));return {winner,q,sum}}
+// Keep the four native NBM shares. Derive three display shares using a
+// conservative rain/snow overlap; these are NOT observed precipitation types.
+// Overlap transfers equal mass out of rain and snow, preserving total mass.
+function classify(p,minimum=.05,scale=100){
+    if(!p||p.length!==4||!p.every(Number.isFinite))return null;
+    const v=p.map(x=>Math.max(0,x)),sum=v.reduce((a,b)=>a+b,0);
+    if(sum<minimum*scale||sum<=0)return null;
+    const q=v.map(x=>x/sum),[rain0,snow0,ice,freezing]=q;
+    const transfer=.4*Math.min(rain0,snow0);
+    const rain=rain0-transfer,snow=snow0-transfer,mix=ice+freezing+2*transfer;
+    return {q,sum,rain,snow,mix};
+}
 async function fetchTimeout(url,options={},ms=15000){const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),ms),external=options.signal,onAbort=()=>ctrl.abort();external?.addEventListener('abort',onAbort,{once:true});if(external?.aborted)ctrl.abort();try{const r=await fetch(url,{...options,signal:ctrl.signal});if(!r.ok)throw Error(`HTTP ${r.status}`);if(options.headers?.Range){if(r.status!==206){await r.body?.cancel();throw Error('Server did not honor byte range (expected HTTP 206)')}const b=await r.arrayBuffer();return b}return await r.text()}finally{clearTimeout(timer);external?.removeEventListener('abort',onAbort)}}
 async function loadNBM(target,signal,log){const valid=Math.round(target/HOUR)*HOUR;for(let lead=1;lead<=10;lead++){if(signal.aborted)throw Error('Cancelled');const cycle=valid-lead*HOUR;if(cycle>Date.now())continue;const url=nbmURL(cycle,lead);log(`Trying ${iso(cycle)} F${pad(lead,3)} → ${iso(valid)}`);try{const fields=indexFields(await fetchTimeout(url+'.idx',{signal}),lead),groups=groupRanges(fields),start=performance.now(),buffers=await Promise.all(groups.map(async g=>{const b=await fetchTimeout(url,{signal,headers:{Range:`bytes=${g.start}-${g.end}`}},25000);assert(b.byteLength===g.end-g.start+1,'Range size mismatch');return b}));const fetchMs=performance.now()-start,bytes=buffers.reduce((n,b)=>n+b.byteLength,0),t=performance.now(),out={};groups.forEach((g,i)=>g.fields.forEach(f=>out[f.type]=decodeGRIB(buffers[i].slice(f.start-g.start,f.end-g.start+1))));const grids=TYPES.map(t=>out[t.id]);assert(grids.every(f=>JSON.stringify(f.g)===JSON.stringify(grids[0].g)),'Grid geometries differ');let max=0;const stats=grids.map((f,i)=>{let min=Infinity,m=-Infinity,n=0;for(const v of f.values){if(!Number.isFinite(v))continue;min=Math.min(min,v);m=Math.max(m,v);n++}assert(n&&min>=-0.01&&m<=100.01,`Invalid probability range: ${TYPES[i].label}`);max=Math.max(max,m);return {min,max:m,n,tpl:f.tpl}});assert(max>1.01,'Unexpected probability scale (expected percent; verify before use)');return {cycle,lead,valid,grids,stats,bytes,fetchMs,decodeMs:performance.now()-t,url}}catch(e){if(signal.aborted)throw Error('Cancelled');log(`  ${e.message}`);/* Do not loop on unsupported format: surface the actual decoder failure. */if(!/HTTP 40[34]|HTTP 50[234]|Missing .* inventory|Failed to fetch|NetworkError|Load failed|aborted/i.test(e.message))throw e}}throw Error('No usable NBM cycle in 10 attempts. Check browser network/CORS and requested date.')}
 
@@ -3353,8 +3364,24 @@ const SPCOA_POLAR_COLORS=Object.freeze({
     ice:[[5,"#d7c5f5"],[15,"#bf9bef"],[25,"#ae64e6"],[35,"#9d3cd6"],[45,"#7215a9"],[55,"#8b56b4"],[65,"#ae85c5"]],
     freezing:[[5,"#f9bee9"],[15,"#fa90dc"],[25,"#f05cc1"],[35,"#cf1f92"],[45,"#941365"],[55,"#c57592"],[65,"#eec4d4"]]
 });
+const SPCOA_NBM_DISPLAY_CATEGORIES=Object.freeze([
+    {key:"rain",label:"Rain"},{key:"mix",label:"Wintry Mix"},{key:"snow",label:"Snow"}
+]);
+// Reuse SPCOA's pink ramp for the derived mix category; do not alter MRMS.
+function spcoaPtypePalette(key){return SPCOA_POLAR_COLORS[key==="mix"?"freezing":key]}
 let spcoaNBM292Lut=null;
-function spcoaNBM292Color(data,lon,lat,dbz,base){if(!data?.nbm||dbz<5)return base;const c=spcoaNBM292.sample(data.nbm,lon,lat);if(!c)return base;if(!spcoaNBM292Lut){spcoaNBM292Lut=['rain','snow','ice','freezing'].map(key=>Array.from({length:256},(_,i)=>spcoaRadarInterpolatePalette(SPCOA_POLAR_COLORS[key],Math.max(5,Math.min(65,(i-2)*.5-32)))))}const rgb=spcoaNBM292Lut[c.winner][Math.max(0,Math.min(255,Math.round((dbz+32)*2+2)))];return [rgb[0],rgb[1],rgb[2],base[3]]}
+function spcoaNBM292Color(data,lon,lat,dbz,base){
+    if(!data?.nbm||dbz<5)return base;
+    const c=spcoaNBM292.sample(data.nbm,lon,lat);if(!c)return base;
+    if(!spcoaNBM292Lut){spcoaNBM292Lut=Object.fromEntries(['rain','mix','snow'].map(key=>[key,Array.from({length:256},(_,i)=>spcoaRadarInterpolatePalette(spcoaPtypePalette(key),Math.max(5,Math.min(65,(i-2)*.5-32))))]));}
+    const i=Math.max(0,Math.min(255,Math.round((dbz+32)*2+2)));
+    // Distinguish the rain side from the frozen side; blend snow and mix
+    // within the frozen side rather than requiring ice/freezing to win alone.
+    if(c.mix+c.snow<=.5){const rgb=spcoaNBM292Lut.rain[i];return [...rgb,base[3]];}
+    const m=1.6*Math.pow(c.mix,1.6),n=Math.pow(c.snow,1.6),w=m/(m+n);
+    const a=spcoaNBM292Lut.mix[i],b=spcoaNBM292Lut.snow[i];
+    return [Math.round(a[0]*w+b[0]*(1-w)),Math.round(a[1]*w+b[1]*(1-w)),Math.round(a[2]*w+b[2]*(1-w)),base[3]];
+}
 
 async function spcoaL3TileBytes(url,signal){
     const match=/^spcoa-level3-n0b:\/\/tile\/(\d+)\/(\d+)\/(\d+)\/(\d+)$/.exec(url);
@@ -6984,12 +7011,12 @@ if (!__MP_CHILD) {
         // V268: MRMS color ramps are passed by the captured child, not re-created
         // from approximate display colors. Descriptions are relative reflectivity only.
         function spcoaV268MRMSLegend(spec,width,theme,layout='horizontal',mode='public',boxed=false){
-            if(!spec||!Array.isArray(spec.categories)||spec.categories.length!==4)return null;
+            if(!spec||!Array.isArray(spec.categories)||![3,4].includes(spec.categories.length))return null;
             const stacked=layout==='stacked',numeric=mode!=='public',words=mode!=='numeric';
             const c=document.createElement('canvas');c.width=Math.max(300,Math.round(width));
             // A normalized logical coordinate system makes size changes proportional.
             const W=stacked?520:1240,scale=c.width/W;
-            const H=stacked?(numeric&&words?326:301):(numeric&&words?168:145);
+            const H=stacked?((numeric&&words?326:301)-(4-spec.categories.length)*48):(numeric&&words?168:145);
             c.height=Math.ceil(H*scale);
             const ctx=c.getContext('2d');ctx.scale(scale,scale);
             if(boxed){ctx.fillStyle=theme.card||theme.bg;ctx.fillRect(0,0,W,H);ctx.strokeStyle=theme.muted;ctx.globalAlpha=.5;ctx.strokeRect(.5,.5,W-1,H-1);ctx.globalAlpha=1;}
@@ -7024,7 +7051,7 @@ if (!__MP_CHILD) {
                     ramp(cat,x,y,w,barH);
                 });
             }else{
-                const pad=20,gap=20,w=(W-2*pad-3*gap)/4;
+                const pad=20,gap=20,count=spec.categories.length,w=(W-2*pad-(count-1)*gap)/count;
                 spec.categories.forEach((cat,i)=>{
                     const x=pad+i*(w+gap);
                     write(cat.label,x+w/2,49,'600 23px Arial,sans-serif',theme.ink,'center',w);
@@ -14593,7 +14620,7 @@ function spcoaRadarValidLabel(p,site,singleReady){
         spcoaRadarMosaicTimeChecked?"Live · time unavailable":"Checking time...");
 }
 function spcoaNBM292Displayed(){if(!__MP_CHILD)return null;const key=typeof spcoaRadarActiveKey==='string'?spcoaRadarActiveKey:'';const m=key.match(/\|ptype:(\d+):(\d+)/);return m?{valid:Number(m[1]),cycle:Number(m[2])}:null}
-function spcoaNBM292Label(){const p=spcoaReadRadarPrefs();if(!p.enabled||p.mode!=="auto")return "";const d=spcoaNBM292Displayed();return d?' · NBM P-Type valid '+spcoaObsFormat(new Date(d.valid))+' (estimated; unclassified = base colors)':typeof spcoaRadarActiveKey==='string'&&spcoaRadarActiveKey.includes('|ptype:unavailable')?' · NBM unavailable — base reflectivity':''}
+function spcoaNBM292Label(){const p=spcoaReadRadarPrefs();if(!p.enabled||p.mode!=="auto")return "";const d=spcoaNBM292Displayed();return d?' · Precip Type valid '+spcoaObsFormat(new Date(d.valid)):typeof spcoaRadarActiveKey==='string'&&spcoaRadarActiveKey.includes('|ptype:unavailable')?' · Precip Type unavailable — base reflectivity':''}
 // Child-owned live NBM update. The active playback and radar key are lexical
 // bindings of this map iframe, never globals of the parent script.
 function spcoaNBM292Live(data,requested){
@@ -14624,8 +14651,8 @@ function spcoaNBM292UpdateLegend(){
     const active=!!spcoaNBM292Displayed()&&spcoaReadRadarPrefs().enabled&&spcoaReadRadarPrefs().mode==='auto';
     root.style.display=active?'flex':'none';root.setAttribute('aria-label','Estimated NBM precipitation type colored by observed reflectivity (dBZ)');
     const rain=root.querySelector('[data-ptype-category="rain"]');if(rain)rain.textContent='Rain';
-    root.title='NBM estimate; unclassified or weak echoes retain standard base colors.';
-    let note=root.querySelector('#spcoa-nbm292-legend-note');if(!note){note=document.createElement('div');note.id='spcoa-nbm292-legend-note';note.style.cssText='font-size:9px;text-align:center;flex:none;line-height:1.15;';note.textContent='NBM estimate; unknown = base colors';root.append(note)}note.style.display=active?'block':'none';
+    root.title='Precipitation type guidance: NOAA NBM. Unclassified or weak echoes retain base reflectivity colors.';
+    root.querySelector('#spcoa-nbm292-legend-note')?.remove();
 }
 function spcoaRadarSetValidText(p,site,singleReady){
     spcoaNBM292UpdateLegend();
@@ -15060,18 +15087,22 @@ function spcoaPolarSourceReady(){
 }
 function spcoaPolarLegendElement(){
     if(!__MP_CHILD)return null;
+    const nexrad=spcoaReadRadarPrefs().mode==="auto";
+    const scheme=nexrad?"nexrad-three":"mrms-four";
     let root=document.getElementById("spcoa-polar-reflectivity-legend");
-    if(root)return root;
+    if(root&&root.dataset.ptypeScheme===scheme)return root;
+    if(root)root.remove();
     const target=map?.getContainer?.();
     if(!target)return null;
     root=document.createElement("div");
     root.id="spcoa-polar-reflectivity-legend";
+    root.dataset.ptypeScheme=scheme;
     root.setAttribute("aria-label","MRMS intensity-colored precipitation-type reflectivity scale in dBZ");
     root.style.cssText="display:none;position:absolute;right:8px;top:8px;bottom:8px;z-index:160;"+
       "width:96px;box-sizing:border-box;background:rgba(255,255,255,.93);color:#243c50;"+
       "border:1px solid rgba(20,46,65,.35);border-radius:4px;padding:4px;pointer-events:none;"+
       "font:10px Arial,sans-serif;flex-direction:column;gap:3px;overflow:hidden;";
-    for(const category of SPCOA_POLAR_CATEGORIES){
+    for(const category of (nexrad?SPCOA_NBM_DISPLAY_CATEGORIES:SPCOA_POLAR_CATEGORIES)){
         const group=document.createElement("div");
         group.style.cssText="min-height:0;display:flex;align-items:center;justify-content:center;gap:5px;flex:1;";
         const title=document.createElement("span");
@@ -15080,7 +15111,7 @@ function spcoaPolarLegendElement(){
         title.style.cssText="writing-mode:vertical-rl;transform:rotate(180deg);font-size:10px;"+
             "font-weight:700;white-space:nowrap;min-width:17px;text-align:center;";
         const swatch=document.createElement("div");
-        const cols=SPCOA_POLAR_COLORS[category.key];
+        const cols=spcoaPtypePalette(category.key);
         swatch.style.cssText="align-self:stretch;width:15px;flex:none;border:1px solid #fff;"+
             "background:linear-gradient(to top,"+cols.map((v,i)=>`${v[1]} ${i*100/(cols.length-1)}%`).join(",")+");";
         const ticks=document.createElement("div");
@@ -15235,14 +15266,15 @@ async function spcoaPolarWaitForMapImage(timeoutMs=65000){
 }
 function spcoaPolarDrawExportLegend(ctx,outW,mapH,mapY=0){
     if(!spcoaReadRadarPrefs().enabled||(spcoaReadRadarPrefs().mode!=="mrms_polar"&&!spcoaNBM292Displayed()) || outW<520)return;
-    const fullH=Math.min(mapH-16,680),blockH=fullH/4,swatchW=Math.max(9,Math.round(outW/180));
+    const categories=spcoaReadRadarPrefs().mode==="auto"?SPCOA_NBM_DISPLAY_CATEGORIES:SPCOA_POLAR_CATEGORIES;
+    const fullH=Math.min(mapH-16,170*categories.length),blockH=fullH/categories.length,swatchW=Math.max(9,Math.round(outW/180));
     const tickFont=Math.max(10,Math.round(outW/200)),labelFont=Math.max(10,Math.round(outW/190));
     const right=outW-12,top=mapY+Math.max(8,(mapH-fullH)/2),x=right-64;
     ctx.save();ctx.fillStyle="rgba(255,255,255,.94)";ctx.fillRect(x-7,top-6,74,fullH+12);
     ctx.strokeStyle="#91a5b4";ctx.lineWidth=1;ctx.strokeRect(x-7,top-6,74,fullH+12);
-    SPCOA_POLAR_CATEGORIES.forEach((category,idx)=>{
+    categories.forEach((category,idx)=>{
         const topY=top+idx*blockH+3,h=blockH-6;
-        const palette=SPCOA_POLAR_COLORS[category.key];
+        const palette=spcoaPtypePalette(category.key);
         const gradient=ctx.createLinearGradient(0,topY+h,0,topY);
         palette.forEach((stop,i)=>gradient.addColorStop(i/(palette.length-1),stop[1]));
         ctx.fillStyle=gradient;ctx.fillRect(x+21,topY,swatchW,h);
@@ -30472,7 +30504,7 @@ window.setInterval(()=>{if (!document.hidden) spcoaV120UpdateStatus();},60000);
     // not the requested mode (which can fall back to original IEM colors).
     function spcoaV240RadarLegendSpec(prefs,key){
         if(!prefs?.enabled || !key || !['mosaic','auto','single'].includes(prefs.mode))return null;
-        if(/\|ptype:\d+:\d+/.test(key))return null; // Four-type legend supplied separately.
+        if(/\|ptype:\d+:\d+/.test(key))return null; // Precipitation-type legend supplied separately.
         const local=key.startsWith('n0b|') || key.startsWith('playback|auto|');
         const mosaic=key.startsWith('iem-n0q|') || key.startsWith('playback|mosaic|');
         if(!local&&!mosaic)return null;
@@ -30653,7 +30685,7 @@ window.setInterval(()=>{if (!document.hidden) spcoaV120UpdateStatus();},60000);
             return {png:out.toDataURL("image/png"),mapH,legendPng:studioLegend?.toDataURL("image/png")||null,legendSpec,legendX,legendY,
                 analysisIso,footerItems,observationItems:spcoaConciseObservationFooterItems(),radarLegend:spcoaReadRadarPrefs().enabled&&spcoaReadRadarPrefs().mode==="mrms_polar",
                 radarLegendSpec:map.getLayer(SPCOA_RADAR_LAYER_ID)?spcoaV240RadarLegendSpec(spcoaReadRadarPrefs(),spcoaRadarActiveKey):null,
-                mrmsLegendSpec:(spcoaPolarSourceReady()||spcoaNBM292Displayed())?{rainMin:spcoaNBM292Displayed()?5:Number(spcoaPolarManifest?.rain_min_dbz??5),categories:SPCOA_POLAR_CATEGORIES.map(category=>({key:category.key,label:category.label,stops:SPCOA_POLAR_COLORS[category.key].map(stop=>[...stop])}))}:null};
+                mrmsLegendSpec:(spcoaPolarSourceReady()||spcoaNBM292Displayed())?{rainMin:spcoaNBM292Displayed()?5:Number(spcoaPolarManifest?.rain_min_dbz??5),categories:(spcoaReadRadarPrefs().mode==="auto"?SPCOA_NBM_DISPLAY_CATEGORIES:SPCOA_POLAR_CATEGORIES).map(category=>({key:category.key,label:category.label,stops:spcoaPtypePalette(category.key).map(stop=>[...stop])}))}:null};
         }
         return out.toDataURL("image/png");
     };
