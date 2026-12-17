@@ -583,7 +583,7 @@ const __MP_CHILD = __MP_PARAMS.get("mpchild") === "1";
 /* V118: A definite marker for checking whether the latest GitHub Pages asset
  * loaded in BOTH the host and the map iframe (which loads this script again).
  * Inspect in DevTools: window.__SPCOA_VIEWER_BUILD  */
-const SPCOA_VIEWER_BUILD = "V292"; // Optional dark operational basemap; V289 Graphics Studio retained
+const SPCOA_VIEWER_BUILD = "V292.1"; // Optional dark operational basemap; V289 Graphics Studio retained
 window.__SPCOA_VIEWER_BUILD = SPCOA_VIEWER_BUILD;
 console.info(`[SPCOA] ${SPCOA_VIEWER_BUILD} app.js loaded — ${__MP_CHILD ? "map iframe" : "multi-panel host"}`);
 
@@ -2517,7 +2517,6 @@ function spcoaInstallGoesControls() {
     const changed = () => spcoaSaveGoesPrefs({product:product.value,opacity:opacity.value,timeMode:mode.value});
     product.addEventListener("change",changed);
     mode.addEventListener("change",changed);
-    display.addEventListener("change",changed);
     opacity.addEventListener("input", () => { pct.textContent = opacity.value + "%"; changed(); });
     const after = document.getElementById("spcoa-map-background-controls");
     if (after && after.parentElement) after.insertAdjacentElement("afterend",panel);
@@ -3354,7 +3353,7 @@ function spcoaNBM292Color(data,lon,lat,dbz,base){if(!data?.nbm||dbz<5)return bas
 // Nonblocking live lookup. Keep the previous image visible while model data
 // loads; on completion publish a fresh scan revision, not a mutated tile cache.
 function spcoaNBM292Live(data,requested){if(!data)return;if(!requested){if(data.ptypeRequested)spcoaL3Data=spcoaNBM292Remember({...data,ptypeRequested:false,nbm:null,nbmPending:false,nbmRetryAt:0,version:++spcoaL3Version});return}if(!data.ptypeRequested){data=spcoaL3Data=spcoaNBM292Remember({...data,ptypeRequested:true,nbm:null,nbmPending:false,nbmRetryAt:0,version:++spcoaL3Version})}if(data.nbm||data.nbmPending||Date.now()<(data.nbmRetryAt||0))return;data.nbmPending=true;spcoaNBM292.get(data.scan.date.getTime()).then(nbm=>{if(spcoaL3Data!==data||spcoaRadarPlayback.active||!spcoaReadRadarPrefs().nexradPtype)return;if(nbm){spcoaL3Data=spcoaNBM292Remember({...data,nbm,nbmPending:false,version:++spcoaL3Version});spcoaRadarSchedule(20)}else{data.nbmPending=false;data.nbmRetryAt=Date.now()+60000}}).finally(()=>{data.nbmPending=false})}
-window.__SPCOA_NBM_PTYPE_STATE=()=>({build:'V292',prefs:spcoaReadRadarPrefs(),displayed:spcoaNBM292Displayed(),cache:spcoaNBM292.stats(),activeKey:!__MP_CHILD?null:spcoaRadarActiveKey});
+window.__SPCOA_NBM_PTYPE_STATE=()=>({build:SPCOA_VIEWER_BUILD,prefs:spcoaReadRadarPrefs(),displayed:spcoaNBM292Displayed(),cache:spcoaNBM292.stats(),activeKey:!__MP_CHILD?null:spcoaRadarActiveKey});
 
 async function spcoaL3TileBytes(url,signal){
     const match=/^spcoa-level3-n0b:\/\/tile\/(\d+)\/(\d+)\/(\d+)\/(\d+)$/.exec(url);
@@ -3637,6 +3636,7 @@ function spcoaInstallRadarControls() {
         opacity:opacity.value,nexradPtype:display.value==="ptype",aboveFills:mode.value==="mrms_polar"?spcoaReadRadarPrefs().aboveFills:placementToggle.checked});
     toggle.addEventListener("change",changed);
     mode.addEventListener("change",changed);
+    display.addEventListener("change",changed);
     placementToggle.addEventListener("change",changed);
     opacity.addEventListener("input",()=>{pct.textContent=opacity.value+"%";changed();});
     const goes=document.getElementById("spcoa-goes-controls");
