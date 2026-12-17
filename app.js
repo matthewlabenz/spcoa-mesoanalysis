@@ -1,3 +1,4 @@
+/* V295: GIF export for radar/satellite and Graphics Studio; shared palette, bounded full-timeline captures, no changes to meteorological rendering. */
 /* V294: Literal backend SHERBE equation; optional contour diagnostic logging. Radar unchanged. */
 /* V293: Preserve genuine SHERBE no-data through contour smoothing; V292.4 radar unchanged. */
 /* V292.4: NEXRAD rain/mix/snow classification with transition overlap; MRMS remains four-type. */
@@ -586,7 +587,7 @@ const __MP_CHILD = __MP_PARAMS.get("mpchild") === "1";
 /* V118: A definite marker for checking whether the latest GitHub Pages asset
  * loaded in BOTH the host and the map iframe (which loads this script again).
  * Inspect in DevTools: window.__SPCOA_VIEWER_BUILD  */
-const SPCOA_VIEWER_BUILD = "V294"; // Optional dark operational basemap; V289 Graphics Studio retained
+const SPCOA_VIEWER_BUILD = "V295"; // Optional dark operational basemap; V289 Graphics Studio retained
 window.__SPCOA_VIEWER_BUILD = SPCOA_VIEWER_BUILD;
 console.info(`[SPCOA] ${SPCOA_VIEWER_BUILD} app.js loaded — ${__MP_CHILD ? "map iframe" : "multi-panel host"}`);
 
@@ -1016,7 +1017,7 @@ function spcoaGifMemoryLimitedRuns(runs, canvas) {
         Math.floor(SPCOA_GIF_RAW_FRAME_BUDGET / frameBytes)));
     return spcoaGifFramePlan(runs, maxFrames);
 }
-function spcoaGifSharedPalette(canvases, hintColors = []) {
+function spcoaGifSharedPalette(canvases, hintColors = [], priorityHints = false) {
     // Stable branding/map/text colors. Real overlay/legend RGBs are added below.
     const fixed = [
         0xffffff, 0x000000, 0x102433, 0xd7e7f2, 0xc7d6e1, 0xf7f8fa,
@@ -1043,7 +1044,7 @@ function spcoaGifSharedPalette(canvases, hintColors = []) {
     const hints = Array.from(new Set(hintColors.map(parseRgb).filter(v => v !== null)));
     const slots = Math.min(96, hints.length);
     for (let i = 0; i < slots; i++) {
-        add(hints[Math.round(i * (hints.length - 1) / Math.max(1, slots - 1))]);
+        add(hints[priorityHints?i:Math.round(i * (hints.length - 1) / Math.max(1, slots - 1))]);
     }
 
     // Build 5-bit/channel buckets from every frame to avoid anti-aliasing
@@ -1144,6 +1145,58 @@ function spcoaGifSharedPalette(canvases, hintColors = []) {
     for (let v=0;palette.length<256 && v<256;v++) add((v<<16)|(v<<8)|v);
     if (palette.length!==256) throw new Error('Could not construct a 256-color GIF palette.');
     return palette.flatMap(rgb=>[(rgb>>16)&255,(rgb>>8)&255,rgb&255]);
+}
+
+/* V295: retain all actual frames, reduce GIF resolution only when needed to
+   bound raw RGBA memory. Shared global palette; no dithering for weather maps. */
+const SPCOA_V295_GIF_BUDGET = 128 * 1024 * 1024;
+function spcoaV295GifDimensions(w,h,total){
+    if(!Number.isFinite(w)||!Number.isFinite(h)||!Number.isInteger(total)||w<1||h<1||total<2)throw new Error('GIF requires at least two valid frames.');
+    const scale=Math.min(1,1600/Math.max(w,h),Math.sqrt(SPCOA_V295_GIF_BUDGET/(4*w*h*total)));
+    return {width:Math.max(1,Math.floor(w*scale)),height:Math.max(1,Math.floor(h*scale))};
+}
+function spcoaV295GifCollector(total,delay,report){
+    const frames=[],hints=new Set();let size=null,sourceWidth=0,sourceHeight=0;
+    const hint=colors=>{for(const c of colors||[])if(typeof c==='string'&&/^#[0-9a-f]{6}$/i.test(c))hints.add(c.toLowerCase());};
+    function add(frame,colors){
+        const w=frame.naturalWidth||frame.width,h=frame.naturalHeight||frame.height;
+        if(!size){size=spcoaV295GifDimensions(w,h,total);sourceWidth=w;sourceHeight=h;}
+        if(w!==sourceWidth||h!==sourceHeight)throw new Error('GIF frame dimensions changed; keep the map viewport fixed.');
+        if(frames.length>=total)throw new Error('Too many GIF frames.');
+        const c=document.createElement('canvas');c.width=size.width;c.height=size.height;
+        const ctx=c.getContext('2d',{alpha:false,willReadFrequently:true});if(!ctx)throw new Error('GIF canvas unavailable.');
+        // Nearest neighbor avoids inventing intermediate weather colors during
+        // downsampling. Text may be slightly less smooth than an MP4/PNG.
+        ctx.imageSmoothingEnabled=false;ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(frame,0,0,c.width,c.height);
+        frames.push(c);hint(colors);
+    }
+    function clear(){for(const c of frames){c.width=1;c.height=1;}frames.length=0;}
+    async function encode(){
+        if(frames.length!==total)throw new Error('GIF frame capture incomplete.');
+        if(typeof GIF==='undefined')throw new Error('GIF encoder unavailable; check that the viewer gif.js script loaded.');
+        let workerUrl=null,gif=null,timer=null;
+        try{
+            report('Building shared weather color palette…');
+            const palette=spcoaGifSharedPalette(frames,Array.from(hints),true);
+            const response=await fetch('https://cdn.jsdelivr.net/npm/gif.js.optimized@1.0.1/dist/gif.worker.js',{mode:'cors'});
+            if(!response.ok)throw new Error('GIF worker download failed: '+response.status);
+            workerUrl=URL.createObjectURL(new Blob([await response.text()],{type:'text/javascript'}));
+            gif=new GIF({workers:2,quality:1,repeat:0,globalPalette:palette,dither:false,width:size.width,height:size.height,workerScript:workerUrl});
+            // Copy to the encoder then release each capture to avoid retaining
+            // two full uncompressed timelines in memory.
+            for(const c of frames){gif.addFrame(c,{copy:true,delay});c.width=1;c.height=1;}
+            frames.length=0;report('Encoding '+total+' GIF frames…');
+            const blob=await new Promise((resolve,reject)=>{
+                gif.on('finished',resolve);gif.on('abort',()=>reject(new Error('GIF encoding aborted.')));
+                gif.on('progress',p=>report('Encoding GIF · '+Math.round(p*100)+'%'));
+                timer=setTimeout(()=>{reject(new Error('GIF encoder timed out. Try a shorter timeline.'));try{gif.abort();}catch(_){}},300000);
+                gif.render();
+            });
+            if(!blob?.size)throw new Error('GIF encoder returned an empty file.');
+            return {blob,width:size.width,height:size.height};
+        }finally{clearTimeout(timer);if(workerUrl)URL.revokeObjectURL(workerUrl);clear();}
+    }
+    return {add,encode,clear};
 }
 
 /* =========================================================================================
@@ -2428,7 +2481,7 @@ function spcoaV251FrameUrl(c,f){
 }
 function spcoaV251InstallControls(panel){
     const wrap=document.createElement('div');wrap.id='spcoa-v251-satellite';wrap.style.cssText='border-top:1px solid #41647d;padding-top:8px;display:grid;gap:6px';
-    wrap.innerHTML='<strong>Satellite Playback</strong><div id="spcoa-v251-note" style="font-size:11px;color:#b9d6eb;line-height:1.4"></div><div id="spcoa-v251-controls" style="display:grid;gap:6px"><div id="spcoa-v251-frame" style="font-size:11px;color:#b9d6eb"></div><input id="spcoa-v251-slider" type="range" min="0" max="0" value="0" step="1" style="width:100%;accent-color:#69baf5"><div style="display:flex;gap:4px;flex-wrap:wrap"><button type="button" data-sat="prev" class="draw-action">◀</button><button type="button" data-sat="play" class="draw-action">Play</button><button type="button" data-sat="next" class="draw-action">▶</button><button type="button" data-sat="live" class="draw-action">Live</button></div><label style="display:flex;align-items:center;gap:6px">Speed <select id="spcoa-v251-speed" style="background:#173348;color:white"><option value="200">Slow</option><option value="90" selected>Normal</option><option value="40">Fast</option></select></label><label style="display:flex;align-items:center;gap:6px"><input id="spcoa-v260-sync-radar" type="checkbox"> Time-match radar + satellite (2 hours)</label><label style="display:flex;align-items:center;gap:6px">Video loops <select id="spcoa-v255-sat-loops" title="Number of complete passes through the satellite history in the saved MP4" style="background:#173348;color:white"><option value="1">1×</option><option value="2">2×</option><option value="3" selected>3×</option><option value="5">5×</option></select></label><button type="button" data-sat="mp4" class="draw-action">Save Satellite MP4</button></div>';
+    wrap.innerHTML='<strong>Satellite Playback</strong><div id="spcoa-v251-note" style="font-size:11px;color:#b9d6eb;line-height:1.4"></div><div id="spcoa-v251-controls" style="display:grid;gap:6px"><div id="spcoa-v251-frame" style="font-size:11px;color:#b9d6eb"></div><input id="spcoa-v251-slider" type="range" min="0" max="0" value="0" step="1" style="width:100%;accent-color:#69baf5"><div style="display:flex;gap:4px;flex-wrap:wrap"><button type="button" data-sat="prev" class="draw-action">◀</button><button type="button" data-sat="play" class="draw-action">Play</button><button type="button" data-sat="next" class="draw-action">▶</button><button type="button" data-sat="live" class="draw-action">Live</button></div><label style="display:flex;align-items:center;gap:6px">Speed <select id="spcoa-v251-speed" style="background:#173348;color:white"><option value="200">Slow</option><option value="90" selected>Normal</option><option value="40">Fast</option></select></label><label style="display:flex;align-items:center;gap:6px"><input id="spcoa-v260-sync-radar" type="checkbox"> Time-match radar + satellite (2 hours)</label><label style="display:flex;align-items:center;gap:6px">Video loops <select id="spcoa-v255-sat-loops" title="Number of complete passes through the satellite history in the saved MP4" style="background:#173348;color:white"><option value="1">1×</option><option value="2">2×</option><option value="3" selected>3×</option><option value="5">5×</option></select></label><button type="button" data-sat="mp4" class="draw-action">Save Satellite MP4</button><button type="button" data-sat="gif" class="draw-action" title="256-color GIF · repeats automatically">Save Satellite GIF</button></div>';
     panel.append(wrap);
     function action(a,v){const fn=__MP_CHILD?window.__spcoaV251Action:window.__spcoaV251HostAction;Promise.resolve(fn?.(a,v)).catch(e=>{wrap.querySelector('#spcoa-v251-note').textContent=e.message;});}
     wrap.querySelectorAll('[data-sat]').forEach(b=>b.addEventListener('click',()=>action(b.dataset.sat,b.dataset.sat==='mp4'?Number(wrap.querySelector('#spcoa-v255-sat-loops').value):undefined)));
@@ -3735,6 +3788,8 @@ function spcoaInstallRadarPlaybackControls(){
     const exportButton=btn("spcoa-radar-playback-export","Save Radar MP4","export");
     exportButton.title="Export the selected radar-history loop as an H.264 MP4 from the active map panel";
     exportRow.appendChild(exportButton);
+    const gifButton=btn("spcoa-radar-playback-gif","Save Radar GIF","gif");
+    gifButton.title="256-color GIF · repeats automatically";exportRow.appendChild(gifButton);
     // Repeat the entire chronological timeline in the saved MP4. Ordinary
     // MP4 files cannot require every video player to loop automatically.
     const loopLabel=document.createElement("label");
@@ -3800,6 +3855,8 @@ function spcoaRadarPlaybackSyncUi(){
     const speed=root.querySelector("#spcoa-radar-playback-speed");
     const exportButton=root.querySelector("#spcoa-radar-playback-export");
     const exportLoops=root.querySelector("#spcoa-radar-mp4-loops");
+    const gifButton=root.querySelector("#spcoa-radar-playback-gif");
+    if(gifButton)gifButton.disabled=!enabled||!!state?.exporting;
     if(play){play.disabled=!enabled||!!state?.exporting||(!state?.active&&!!state?.loading);
         play.textContent=state?.playing?"Ⅱ Pause":"▶ Play";}
     if(prev)prev.disabled=!enabled||!!state?.exporting||!state?.frames?.length||!!state?.loading;
@@ -7474,6 +7531,7 @@ if (!__MP_CHILD) {
 
         // V259: create every video frame with the SAME Studio composer as PNG.
         async function spcoaV259StudioVideo(settings,kind,speed,loops,report){
+            const isGif=settings.animationFormat==='gif';let gifCollector=null;
             const count=visiblePanelCount(),active=Math.min(activePanel,count-1),locks=[];
             let output=null,finalized=false;
             const decode=src=>new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(new Error('Studio capture decode failed'));img.src=src;});
@@ -7491,10 +7549,11 @@ if (!__MP_CHILD) {
                 const runs=kind==='model'?windows[active].__mpGifState().runs.filter(r=>windows.every(w=>w.__mpGifState().runs.some(q=>q.run===r.run))):null;
                 const total=kind==='model'?runs.length:locks[active].obs.count;
                 if(total<2)throw new Error('At least two frames are needed to make an animation.');
-                report('Loading MP4 encoder…');const media=await spcoaVideoLibrary();
+                if(isGif)gifCollector=spcoaV295GifCollector(total,({slow:700,normal:300,fast:100}[speed]||300),report);
+                report(isGif?'Preparing GIF captures…':'Loading MP4 encoder…');const media=isGif?null:await spcoaVideoLibrary();
                 const canvas=document.createElement('canvas'),composed=document.createElement('canvas');
                 const fps=20,hold={slow:14,normal:6,fast:2}[speed]||6;
-                const repeats=[1,2,3,5].includes(+loops)?+loops:3;
+                const repeats=isGif?1:([1,2,3,5].includes(+loops)?+loops:3);
                 let video,ctx,staticPanels=null,encoded=0;
                 // Bounded compressed cache, never retain all decoded canvases.
                 const cache=[],limit=96*1024*1024;let cacheBytes=0,cacheOK=repeats>1;
@@ -7517,6 +7576,7 @@ if (!__MP_CHILD) {
                         if(cycle===0&&cacheOK){const png=composed.toDataURL('image/png'),n=png.length*2;if(cacheBytes+n<=limit){cache.push(png);cacheBytes+=n;}else{cacheOK=false;cache.length=0;}}
                         if(source.cachedMap){source.cachedMap.width=1;source.cachedMap.height=1;}
                     }
+                    if(isGif){gifCollector.add(frame,windows.flatMap(w=>w.__mpGifPaletteHints?.(true)||[]));continue;}
                     const w=frame.naturalWidth||frame.width,h=frame.naturalHeight||frame.height;
                     if(!output){
                         canvas.width=w+w%2;canvas.height=h+h%2;ctx=canvas.getContext('2d',{alpha:false});
@@ -7538,12 +7598,14 @@ if (!__MP_CHILD) {
                     report(`Encoding ${i+1}/${total} · loop ${cycle+1}/${repeats}…`);
                     for(let j=0;j<hold;j++){await video.add(encoded/fps,1/fps,{keyFrame:j===0});encoded++;}
                 }
+                if(isGif){const result=await gifCollector.encode();const slug=String(settings.title||'spcoa').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,70)||'spcoa';spcoaV232Download(result.blob,`${slug}-${kind}-${result.width}x${result.height}.gif`);return `Saved GIF · ${total} frames · continuous loop · ${result.width} × ${result.height}`;}
                 report('Finalizing animated graphic…');await output.finalize();finalized=true;
                 if(!output.target.buffer?.byteLength)throw new Error('Encoder returned an empty video.');
                 const slug=String(settings.title||'spcoa').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,70)||'spcoa';
                 spcoaV232Download(new Blob([output.target.buffer],{type:'video/mp4'}),`${slug}-${kind}-${canvas.width}x${canvas.height}-${repeats}x.mp4`);
                 return `Saved ${total} frames × ${repeats} loops · ${(encoded/fps).toFixed(1)} seconds · ${canvas.width} × ${canvas.height}`;
             }finally{
+                gifCollector?.clear();
                 if(output&&!finalized)try{await output.cancel();}catch(e){console.warn('Studio encoder cleanup',e);}
                 const restored=await Promise.allSettled(locks.map(async l=>{
                     try{if(l.obs)await l.w.__mpStudioAnimationFinish(l.obs);}
@@ -7592,7 +7654,7 @@ if (!__MP_CHILD) {
             `;document.head.appendChild(style);
             const dialog=document.createElement("dialog");dialog.id="spcoa-graphics-studio";
             dialog.setAttribute("aria-labelledby","gs-heading");
-            dialog.innerHTML=`<div class="gs-head"><div><h2 id="gs-heading">Graphics Studio</h2><p>Turn your current SPCOA analysis into a shareable graphic or animated MP4.</p></div><button type="button" data-gs="close" aria-label="Close Graphics Studio">Close</button></div>
+            dialog.innerHTML=`<div class="gs-head"><div><h2 id="gs-heading">Graphics Studio</h2><p>Turn your current SPCOA analysis into a shareable graphic or animated MP4/GIF.</p></div><button type="button" data-gs="close" aria-label="Close Graphics Studio">Close</button></div>
                 <div class="gs-body"><div class="gs-controls">
                 <label>Graphic layout<select data-gs="studioLayout"><option value="compact" selected>Map-focused · Compact header</option><option value="classic">Classic · Original Studio</option></select></label>
                 <details class="gs-layout" data-gs-compact open><summary>Map-focused appearance</summary><div class="gs-placement">
@@ -7652,14 +7714,14 @@ if (!__MP_CHILD) {
                 <label>Output size<select data-gs="format"><option value="fit" selected>Fit to map · 1600 px wide</option><option value="wide">Landscape · 1600 × 900</option><option value="hd">Full HD · 1920 × 1080</option><option value="qhd">Quad HD · 2560 × 1440</option><option value="fitHD">Fit to map · 2560 px wide</option><option value="square">Square · 1200 × 1200</option><option value="portrait">Portrait · 1080 × 1350</option><option value="map">Clean map only</option></select></label>
                 <label>Valid times<select data-gs="timeMode"><option value="local">Browser local time</option><option value="utc">UTC</option></select></label>
                 <label>Theme<select data-gs="theme"><option value="navy">Dark blue</option><option value="light">Light</option><option value="neutral">Neutral gray</option></select></label>
-                <details class="gs-layout" open><summary>Animated graphic (MP4)</summary><div class="gs-placement">
+                <details class="gs-layout" open><summary>Animated graphic (MP4 / GIF)</summary><div class="gs-placement">
                 <label>Animation source<select data-gs="animation" aria-label="Animation source"><option value="satellite">Satellite Animation</option><option value="radar">Radar Animation</option><option value="combined">Radar + Satellite Animation (Time Matched)</option><option value="model">SPCOA Animation</option></select></label><p class="gs-note" data-gs="animationHint">Choose the timeline to animate.</p><label>Video quality<select data-gs="videoQuality"><option value="high" selected>High · sharper graphics, larger file</option><option value="standard">Standard · smaller file</option></select></label>
                 <label>Video speed<select data-gs="videoSpeed"><option value="slow">Slow · 700 ms/frame</option><option value="normal" selected>Normal · 300 ms/frame</option><option value="fast">Fast · 100 ms/frame</option></select></label>
                 <label>Video loops<select data-gs="videoLoops"><option value="1">1×</option><option value="2">2×</option><option value="3" selected>3×</option><option value="5">5×</option></select></label>
-                <p class="gs-note">PNG preview remains a snapshot. Model animation synchronizes all visible panels. Radar/satellite animate the active panel only; other panels are snapshots. Other live overlays in the animated panel may update independently; use only the intended observation layer for a clean loop. At least two frames required.</p></div></details>
+                <p class="gs-note">GIF uses a shared 256-color palette, automatically repeats, and may reduce resolution for long animations. Video loops apply to MP4 only. PNG preview remains a snapshot. Model animation synchronizes all visible panels. Radar/satellite animate the active panel only; other panels are snapshots. Other live overlays in the animated panel may update independently; use only the intended observation layer for a clean loop. At least two frames required.</p></div></details>
                 <p class="gs-note">Analysis and observation times use your browser time zone by default. Unverified or unavailable observation times remain identified. Close Studio to change map layers or drawings. Verify before sharing.</p>
                 </div><div class="gs-preview"><div class="gs-stage"><canvas data-gs="canvas" aria-label="Graphic preview" hidden></canvas><span data-gs="placeholder">Preparing current map…</span></div>
-                <div class="gs-actions"><button type="button" data-gs="download" class="gs-primary" disabled>Download PNG</button><button type="button" data-gs="video" disabled>Save Animated MP4</button><button type="button" data-gs="copy" disabled>Copy Image</button><button type="button" data-gs="caption" disabled>Copy Caption</button><button type="button" data-gs="refresh">Refresh Map</button></div>
+                <div class="gs-actions"><button type="button" data-gs="download" class="gs-primary" disabled>Download PNG</button><button type="button" data-gs="video" disabled>Save Animated MP4</button><button type="button" data-gs="gif" title="256-color GIF · repeats automatically" disabled>Save Animated GIF</button><button type="button" data-gs="copy" disabled>Copy Image</button><button type="button" data-gs="caption" disabled>Copy Caption</button><button type="button" data-gs="refresh">Refresh Map</button></div>
                 <div class="gs-status" data-gs="status" role="status" aria-live="polite"></div></div></div>`;
             document.body.appendChild(dialog);
             const get=key=>dialog.querySelector(`[data-gs="${key}"]`);
@@ -7746,7 +7808,7 @@ if (!__MP_CHILD) {
             const controls=()=>{
                 const compact=get('studioLayout').value==='compact';
                 const missingSiteLogo=get('brandEnabled').checked&&(compact||['header','footer'].includes(get('brandStyle').value))&&get('format').value!=='map'&&get('brandLogoMode').value==='site'&&!siteLogo;
-                for(const key of ["download","copy","caption","video"])get(key).disabled=busy||actionBusy||!!logoLoading||!valid||(key!=='caption'&&missingSiteLogo);
+                for(const key of ["download","copy","caption","video","gif"])get(key).disabled=busy||actionBusy||!!logoLoading||!valid||(key!=='caption'&&missingSiteLogo);
                 for(const key of ["animation","videoSpeed","videoLoops","videoQuality"])get(key).disabled=busy||actionBusy;
                 get("refresh").disabled=busy||actionBusy;get("close").disabled=busy||actionBusy;
                 button.disabled=busy;
@@ -7828,12 +7890,12 @@ if (!__MP_CHILD) {
                 else {report(`Enter exactly ${defs.length} nonempty labels separated by |. Last valid labels are retained.`);}
             });
             for(const key of ["download","copy","caption"])get(key).addEventListener("click",()=>void action(key));
-            get('video').addEventListener('click',async()=>{
+            for(const format of ['video','gif'])get(format).addEventListener('click',async()=>{
                 if(!valid||busy||actionBusy||logoLoading||hostGifExporting||savedLayoutApplying)return;
                 actionBusy=true;hostGifExporting=true;const oldPng=savePng.disabled,oldVideo=saveVideo?.disabled;
                 savePng.disabled=true;if(saveVideo)saveVideo.disabled=true;controls();
-                try{const message=await spcoaV259StudioVideo({...settings(),videoQuality:get('videoQuality').value},get('animation').value,get('videoSpeed').value,get('videoLoops').value,report);report(message);}
-                catch(e){console.error('[SPCOA V267] Studio video failed',e);report('Animated MP4 failed: '+(e.message||e));}
+                try{const message=await spcoaV259StudioVideo({...settings(),videoQuality:get('videoQuality').value,animationFormat:format==='gif'?'gif':'mp4'},get('animation').value,get('videoSpeed').value,get('videoLoops').value,report);report(message);}
+                catch(e){console.error('[SPCOA V267] Studio video failed',e);report('Animated '+(format==='gif'?'GIF':'MP4')+' failed: '+(e.message||e));}
                 finally{hostGifExporting=false;actionBusy=false;savePng.disabled=oldPng;if(saveVideo)saveVideo.disabled=oldVideo;lastTimelineValue=null;syncHostFromActiveChild();controls();}
             });
             get("refresh").addEventListener("click",()=>void capture());
@@ -13525,6 +13587,7 @@ window.__spcoaV251Action=async(action,value)=>{
         a.status='Time matching enabled · press Play';return;
     }
     if(action==='live'){const paired=spcoaV260.syncRadar;spcoaV270Disable();spcoaV251Clear();if(paired)spcoaRadarPlaybackStop(true);await spcoaGoesRefresh(true);return;}
+    if(action==='gif'){if(spcoaV260.syncRadar){a.status='Use Graphics Studio for a time-matched radar + satellite GIF.';return;}return spcoaV295ObservationGif('satellite');}
     if(action==='mp4'){if(spcoaV260.syncRadar){a.status='Turn off time matching for a satellite-only MP4; use Graphics Studio for a combined video.';return;}return spcoaV251Mp4(value);}
     const wasActive=a.active;spcoaV251Pause();
     if(spcoaV260.syncRadar){if(action==='play'){a.playing=true;await spcoaV270Step('play');if(a.playing)spcoaV270Tick();}else await spcoaV270Step(action,value);return;}
@@ -14267,6 +14330,7 @@ async function spcoaRadarPlaybackAction(action,value){
     if(action==="speed"&&spcoaV260.syncRadar){spcoaV251.speed=SPCOA_V253_SAT_SPEEDS.includes(+value)?+value:SPCOA_V253_SAT_DEFAULT_SPEED;a.speed=spcoaV251.speed;return;}
     if(spcoaV260.syncRadar)spcoaV270Disable();
     if(action==="export")return spcoaRadarPlaybackExportMp4(value);
+    if(action==="gif")return spcoaV295ObservationGif("radar");
     if(action==="live"){spcoaRadarPlaybackStop(true);return;}
     if(action==="speed"){
         a.speed=SPCOA_V253_SAT_SPEEDS.includes(+value)?+value:SPCOA_V253_SAT_DEFAULT_SPEED;
@@ -29793,18 +29857,28 @@ async function getGifWorkerUrl() {
 /* Return colors from the actual selected field and contour/vector layers.
  * This is deliberately read from what is visible, not every product palette
  * in the app, because only 256 colors fit in a GIF. */
-window.__mpGifPaletteHints = function() {
+window.__mpGifPaletteHints = function(prioritizeRadar=false) {
     const colors = [];
     try {
         for (const item of getActiveLayerDescriptions()) {
             if (typeof item.color === "string" && /^#[0-9a-f]{6}$/i.test(item.color))
                 colors.push(item.color);
         }
+        if(prioritizeRadar&&spcoaReadRadarPrefs().enabled){
+            const mode=spcoaReadRadarPrefs().mode;
+            if(spcoaPolarSourceReady()||spcoaNBM292Displayed()){
+                const cats=mode==='auto'?SPCOA_NBM_DISPLAY_CATEGORIES:SPCOA_POLAR_CATEGORIES;
+                for(const category of cats)for(const stop of spcoaPtypePalette(category.key))colors.push(stop[1]);
+            }else if(mode==='auto'||mode==='single'||mode==='mosaic'){
+                const stops=mode==='mosaic'&&!spcoaRadarPaletteEnabled?SPCOA_RADAR_IEM_STOPS:SPCOA_RADAR_TARGET_STOPS;
+                for(const stop of stops){const c=stop.col||stop[1];if(typeof c==='string')colors.push(c);else if(Array.isArray(c))colors.push('#'+c.slice(0,3).map(v=>Math.round(v).toString(16).padStart(2,'0')).join(''));}
+            }
+        }
         if (legendCanvas?.width && legendCanvas?.height) {
             const context = legendCanvas.getContext("2d", {willReadFrequently:true});
             const y = Math.floor(legendCanvas.height / 2);
             const bytes = context.getImageData(0,y,legendCanvas.width,1).data;
-            const sampleStep = Math.max(1, Math.floor(legendCanvas.width / 180));
+            const sampleStep = Math.max(1, Math.floor(legendCanvas.width / (prioritizeRadar?24:180)));
             for (let x=0;x<legendCanvas.width;x+=sampleStep) {
                 const index=x*4;
                 if (bytes[index+3]<128) continue;
@@ -29964,6 +30038,42 @@ window.__mpStudioAnimationFinish = async function(state){
     }
     if(errors.length)throw new Error(errors.join('; '));
 };
+// V295: separate GIF path using the same frozen observation capture as Studio.
+async function spcoaV295ObservationGif(kind){
+    const a=kind==='radar'?spcoaRadarPlayback:spcoaV251;
+    if(spcoaRadarPlayback.exporting||spcoaV251.exporting)return;
+    let state=null,collector=null,message='';
+    const report=text=>{a.status=text;spcoaRadarPlaybackSyncUi();};
+    try{
+        if(typeof GIF==='undefined')throw new Error('GIF encoder unavailable; check the viewer gif.js script.');
+        state=await window.__mpStudioAnimationBegin(kind);
+        const total=state.count;collector=spcoaV295GifCollector(total,100,report);
+        const decode=src=>new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>resolve(im);im.onerror=()=>reject(new Error('GIF capture could not be decoded.'));im.src=src;});
+        for(let i=0;i<total;i++){
+            report('Capturing '+kind+' GIF · '+(i+1)+'/'+total+'…');
+            await window.__mpStudioAnimationSeek(state,i);
+            const image=await decode(await window.__mpCapturePanel(1600,{highResolution:true}));
+            try{
+                const colors=window.__mpGifPaletteHints?.(true)||[];
+                if(kind==='radar'){
+                    const c=document.createElement('canvas');c.width=image.naturalWidth;c.height=image.naturalHeight+Math.max(48,Math.round(92*c.width/1920));
+                    spcoaRadarMp4DrawFrame(c.getContext('2d',{alpha:false}),image,c.width,c.height-image.naturalHeight);
+                    try{collector.add(c,colors);}finally{c.width=1;c.height=1;}
+                }else collector.add(image,colors);
+            }finally{image.src='';}
+        }
+        const result=await collector.encode();
+        const stamp=new Date().toISOString().replace(/[:.]/g,'-');
+        downloadBlob(result.blob,'SPCOA_'+kind+'_'+stamp+'.gif');
+        message='Saved '+kind+' GIF · '+result.width+' × '+result.height+' · '+total+' frames · continuous loop';
+    }catch(error){console.error('SPCOA GIF export failed',error);message='GIF export failed: '+(error?.message||error);}
+    finally{
+        collector?.clear();
+        if(state)try{await window.__mpStudioAnimationFinish(state);}catch(error){message+=' · Map restore failed; refresh the viewer.';console.warn(error);}
+        report(message);
+    }
+}
+
 window.__mpGifFrame = async function(width = SPCOA_GIF_PANEL_WIDTH) {
     if (!window.__spcoaGifExporting) throw new Error("GIF export is not running.");
     return buildGifFrameCanvas(width);
