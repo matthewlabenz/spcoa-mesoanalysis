@@ -1,3 +1,5 @@
+/* V297: sole personal viewer credit, no office logos or staff affiliation in any export layout. */
+/* V296: independent viewer; remove feedback form, official branding, and stored Studio branding. Retain data attribution. */
 /* V295: GIF export for radar/satellite and Graphics Studio; shared palette, bounded full-timeline captures, no changes to meteorological rendering. */
 /* V294: Literal backend SHERBE equation; optional contour diagnostic logging. Radar unchanged. */
 /* V293: Preserve genuine SHERBE no-data through contour smoothing; V292.4 radar unchanged. */
@@ -26,7 +28,6 @@
 /* V265: choose the active observation timeline for Graphics Studio, with explicit high-quality MP4 settings and higher-resolution capture. */
 /* V264: match standalone radar playback and MP4 timing to satellite; preserve rendered-frame handoff. */
 /* V263: simplify displayed satellite timestamps without changing archive metadata or time matching. */
-/* V262: reuse the viewer’s existing NOAA/NWS logo asset in Graphics Studio, with optional custom logos. */
 /* V261: optional full-width Graphics Studio office header and footer, editable website and local logo uploads. */
 /* V259: animated Graphics Studio MP4 using the existing panel capture and graphic compositor. */
 /* V258: explicit ABI PNG fetch and decode diagnostics; preserve the previous frame on errors. */
@@ -51,14 +52,9 @@
 /* V195: Faster radar playback settings (Slow 1.2 s; Normal 0.5 s; Fast 0.22 s; Very Fast 0.1 s). */
 /* V188: 2-hour radar history, faster playback speeds and separate H.264 radar-loop MP4 export. */
 /* V187: Double-buffered radar playback; full-resolution above-fill tile zoom (+1 for 256px sources), one-pass high-quality image interpolation. */
-/* V184: Connect published SPCOA feedback form to V183 About/Help button; all else unchanged. */
 /* V182: Clear All now switches off GOES in the selected map panel(s) and
  * disables the global NEXRAD overlay / returns the map background to Plain.
  * Preserve V181 numerical contours, geography, annotations and all other tools. */
-/* V183: Add optional Google Forms feedback link to the existing host-only About/Help
- * dialog. Feedback includes bugs, suggestions, parameter requests, and general comments.
- * No network submission occurs inside the viewer; set SPCOA_FEEDBACK_FORM_URL below.
- * Preserve V182 Clear All behavior, V181 contours, and all existing viewer features. */
 /* V181: Apply Gaussian sigma = 6.0 to all notebook-matched contour overlays only.
  * Keep existing CAPE/DCAPE strong smoothing, continuous stitching, no changes
  * to filled fields, legacy contours, vectors, radar or satellite. */
@@ -587,7 +583,7 @@ const __MP_CHILD = __MP_PARAMS.get("mpchild") === "1";
 /* V118: A definite marker for checking whether the latest GitHub Pages asset
  * loaded in BOTH the host and the map iframe (which loads this script again).
  * Inspect in DevTools: window.__SPCOA_VIEWER_BUILD  */
-const SPCOA_VIEWER_BUILD = "V295"; // Optional dark operational basemap; V289 Graphics Studio retained
+const SPCOA_VIEWER_BUILD = "V297"; // Optional dark operational basemap; V289 Graphics Studio retained
 window.__SPCOA_VIEWER_BUILD = SPCOA_VIEWER_BUILD;
 console.info(`[SPCOA] ${SPCOA_VIEWER_BUILD} app.js loaded — ${__MP_CHILD ? "map iframe" : "multi-panel host"}`);
 
@@ -4614,23 +4610,6 @@ function spcoaV122InstallParameterExplorer() {
 }
 
 
-/* V183 FEEDBACK CONFIGURATION
- * 1. Create a Google Form for Bugs, Suggestions, Feature/Parameter Requests, General Feedback.
- * 2. Publish it, click Send / Copy responder link (not the editor link).
- * 3. Paste that complete HTTPS link in the empty string below, then deploy app.js.
- * The viewer never collects or submits personal information itself.
- */
-const SPCOA_FEEDBACK_FORM_URL = "https://docs.google.com/forms/d/e/1FAIpQLSezJn6G42ZFNpvIZxrUHdioVmkDbUkNgPt6SzXkHKJRCjWRkA/viewform"; // Public responder URL
-
-function spcoaV183FeedbackUrl() {
-    try {
-        const u = new URL(String(SPCOA_FEEDBACK_FORM_URL || "").trim());
-        const isFormsHost = (u.hostname === "docs.google.com" && /^\/forms\/d\/(?:e\/)?[^/]+\/viewform\/?$/.test(u.pathname)) ||
-                            u.hostname === "forms.gle";
-        return u.protocol === "https:" && isFormsHost ? u.href : null;
-    } catch (_) { return null; }
-}
-
 /* =========================================================================================
    V158 — ABOUT / HELP (HOST-ONLY, VIEWER-ONLY)
    This is intentionally isolated from all map/radar/satellite initialization.
@@ -4689,19 +4668,6 @@ function spcoaV158InstallAboutHelp() {
       #spcoa-v158-overlay .spcoa-v158-detail p:last-child {margin-bottom:0;}
       #spcoa-v158-overlay ul {padding-left:21px;margin:5px 0 10px;}
       #spcoa-v158-overlay li {margin:5px 0;}
-      /* V183: Feedback entry stays visible beneath either About or Help. */
-      #spcoa-v183-feedback-footer {display:flex;gap:12px;align-items:center;
-        justify-content:space-between;padding:12px 17px;border-top:1px solid #355368;
-        background:#0d2232;flex-wrap:wrap;}
-      #spcoa-v183-feedback-footer .spcoa-v183-feedback-copy {flex:1 1 230px;line-height:1.35;}
-      #spcoa-v183-feedback-footer .spcoa-v183-feedback-copy strong {display:block;font-size:12px;color:#f0f8ff;}
-      #spcoa-v183-feedback-footer .spcoa-v183-feedback-copy small {display:block;font-size:11px;color:#b8d2e1;margin-top:3px;}
-      #spcoa-v183-open-feedback {min-height:34px;border-radius:6px;border:1px solid #76abcf;
-        background:#20516b;color:#fff;font:700 12px Inter,"Segoe UI",Arial,sans-serif;
-        padding:9px 12px;cursor:pointer;white-space:normal;}
-      #spcoa-v183-open-feedback:hover:not(:disabled) {background:#2f6582;}
-      #spcoa-v183-open-feedback:disabled {opacity:.55;cursor:not-allowed;}
-      #spcoa-v183-feedback-status {flex-basis:100%;font-size:11px;color:#c6d7e3;}
       @media(max-width:520px) {
         #spcoa-v158-overlay {padding:10px;align-items:center;}
         #spcoa-v158-dialog {max-height:90dvh;}
@@ -4739,7 +4705,7 @@ function spcoaV158InstallAboutHelp() {
             <p>The viewer allows users to overlay and compare a variety of meteorological fields, including synoptic-scale, thermodynamic, kinematic, severe weather, and winter weather parameters. These capabilities provide a more comprehensive view of the atmospheric environment and help users identify and analyze important meteorological features. Additional features include satellite imagery, NEXRAD base reflectivity, interactive soundings and hodographs, and multi-panel displays for comparing different parameters simultaneously.</p>
             <p>Drawing and annotation tools are also available to highlight meteorological features, with options to export maps and animations.</p>
             <p>The SPCOA Mesoscale Analysis Viewer is under continued development, with additional meteorological parameters, visualization tools, and features being added.</p>
-            <div class="spcoa-v158-credit"><strong>Developed by:</strong> Matthew Labenz<br><strong>National Weather Service — North Platte, Nebraska</strong></div>
+            <div class="spcoa-v158-credit"><strong>Developed by:</strong> Matthew Labenz<br><span>Independent visualization tool; not an official government website.</span></div>
           </div>
           <div id="spcoa-v158-help" role="tabpanel" aria-labelledby="spcoa-v158-tab-help" hidden>
             <h3>Using the SPCOA Mesoscale Analysis Viewer</h3>
@@ -4763,43 +4729,10 @@ function spcoaV158InstallAboutHelp() {
               <summary>Data Information</summary>
               <div class="spcoa-v158-detail"><p>The viewer primarily uses SPCOA HRRR-based mesoscale analysis data, supplemented by radar and satellite imagery from external providers.</p><p>Availability and update frequency can vary by product. Some diagnostics may retain an earlier valid time while newer SPCOA analysis becomes available. Radar and satellite imagery may also have different observation times from the selected analysis.</p><p>Check the displayed valid-time labels when comparing different data sources.</p></div>
             </details>
-            <details>
-              <summary>Feedback, Suggestions &amp; Bug Reports</summary>
-              <div class="spcoa-v158-detail"><p>Use <strong>Feedback / Report an Issue</strong> below to report bugs, request parameters or features, suggest improvements, or send general comments.</p><p>For bug reports, it helps to include what happened, how to reproduce it, your browser/device, and an optional screenshot link. Contact information is optional.</p></div>
-            </details>
           </div>
         </div>
-        <footer id="spcoa-v183-feedback-footer">
-          <div class="spcoa-v183-feedback-copy">
-            <strong>Have feedback about the viewer?</strong>
-            <small>Report a bug, request a parameter or feature, suggest an improvement, or leave general feedback. Contact information is optional.</small>
-          </div>
-          <button type="button" id="spcoa-v183-open-feedback" aria-label="Open SPCOA Viewer feedback form in a new tab">Feedback / Report an Issue</button>
-          <div id="spcoa-v183-feedback-status" role="status" hidden></div>
-        </footer>
       </section>`;
     document.body.appendChild(overlay);
-
-    // Opening a Google Form is the only submission action. Without a real
-    // responder link, the button is disabled instead of falsely promising delivery.
-    const feedbackButton = overlay.querySelector("#spcoa-v183-open-feedback");
-    const feedbackStatus = overlay.querySelector("#spcoa-v183-feedback-status");
-    const feedbackUrl = spcoaV183FeedbackUrl();
-    if (feedbackButton) {
-        feedbackButton.disabled = !feedbackUrl;
-        if (feedbackUrl) {
-            feedbackButton.addEventListener("click", () => {
-                // New tab is opened synchronously in response to the click.
-                window.open(feedbackUrl, "_blank", "noopener,noreferrer");
-            });
-        } else {
-            feedbackButton.title = "Set SPCOA_FEEDBACK_FORM_URL in app.js to enable the feedback form.";
-            if (feedbackStatus) {
-                feedbackStatus.hidden = false;
-                feedbackStatus.textContent = "Feedback form coming soon (link not configured yet).";
-            }
-        }
-    }
 
     const aboutTab = overlay.querySelector("#spcoa-v158-tab-about");
     const helpTab = overlay.querySelector("#spcoa-v158-tab-help");
@@ -6614,7 +6547,7 @@ if (!__MP_CHILD) {
             ctx.font = `600 ${Math.max(14, Math.round(25 * s))}px Inter, "Segoe UI", Arial, sans-serif`;
             ctx.textAlign = "left";
             ctx.textBaseline = "middle";
-            ctx.fillText("Visualization & Viewer Developed by: Matthew Labenz · NWS North Platte, NE",
+            ctx.fillText("Visualization & Viewer Developed by: Matthew Labenz",
                 Math.round(42 * s), headerH * .44);
             ctx.fillStyle = "#ffffff";
             ctx.font = `700 ${Math.max(16, Math.round(29 * s))}px Inter, "Segoe UI", Arial, sans-serif`;
@@ -6803,7 +6736,7 @@ if (!__MP_CHILD) {
             ctx.fillStyle = "#d7e7f2";
             ctx.font = `600 ${Math.round(25*s)}px Inter, "Segoe UI", Arial, sans-serif`;
             ctx.textBaseline = "middle"; ctx.textAlign = "left";
-            ctx.fillText("Visualization & Viewer Developed by: Matthew Labenz · NWS North Platte, NE", 42*s, headerH/2);
+            ctx.fillText("Visualization & Viewer Developed by: Matthew Labenz", 42*s, headerH/2);
             ctx.fillStyle = "#ffffff";
             ctx.font = `700 ${Math.round(29*s)}px Inter, "Segoe UI", Arial, sans-serif`;
             ctx.textAlign = "right";
@@ -7237,6 +7170,7 @@ if (!__MP_CHILD) {
         // V289: map-focused Studio composition. Classic composition remains untouched.
         // Do not crop geographical content or attribution to force an aspect ratio.
         function spcoaV289ComposeGraphic(source, output, settings) {
+            settings={...settings,brandEnabled:false,brandImages:[],brandText:"",brandSub:"",brandUrl:""};
             const panels=source.panels,count=panels.length,cols=count===1?1:2,rows=count>2?2:1;
             const theme=spcoaV232Themes[settings.theme]||spcoaV232Themes.navy;
             const fit=['fit','fitHD'].includes(settings.format);
@@ -7264,7 +7198,7 @@ if (!__MP_CHILD) {
                 const text=prefix+[time,...items].join('  |  ');
                 footerLines.push(...spcoaV232Wrap(ctx,text,W-2*pad));
             }
-            footerLines.push('SPCOA Mesoanalysis · 3-km HRRR-based guidance');
+            footerLines.push('SPCOA Mesoanalysis · 3-km HRRR-based guidance · Visualization by Matthew Labenz');
             const footerH=footerLines.length*footerStep+2*footerPad;
             const H=fit?(settings.compactFrameHeight||Math.ceil(headerH+naturalH+footerH)):fixedH;
             const available=H-headerH-footerH;
@@ -7383,6 +7317,7 @@ if (!__MP_CHILD) {
         }
 
         function spcoaV232ComposeGraphic(source, output, settings) {
+            settings={...settings,brandEnabled:false,brandImages:[],brandText:"",brandSub:"",brandUrl:""};
             if (!source?.panels?.length) throw new Error('Capture a map first.');
             if(settings.studioLayout==='compact'&&settings.format!=='map')return spcoaV289ComposeGraphic(source,output,settings);
             const legendPosition=settings.legendPosition||'original';
@@ -7397,7 +7332,14 @@ if (!__MP_CHILD) {
             if(source.cachedPosition!==cacheKey || !source.cachedMap){source.cachedMap=spcoaV234ComposeMap(source,legendPosition,theme,timeMode,perPanelTimes,labelMode,customLabels,showRadarKey,radarMode,technical,radarPosition,mrmsSettings);source.cachedPosition=cacheKey;}
             const map=source.cachedMap;
             if(settings.format==='map'){
-                output.width=map.width;output.height=map.height;output.getContext('2d').drawImage(map,0,0);return;
+                const creditH=Math.max(24,Math.round(map.width*.022));
+                output.width=map.width;output.height=map.height+creditH;
+                const ctx=output.getContext('2d',{alpha:false});
+                ctx.drawImage(map,0,0);
+                ctx.fillStyle=theme.bg;ctx.fillRect(0,map.height,output.width,creditH);
+                ctx.fillStyle=theme.ink;ctx.textAlign='center';ctx.textBaseline='middle';
+                ctx.font=`600 ${Math.max(12,Math.round(creditH*.53))}px Arial, sans-serif`;
+                ctx.fillText('Visualization by Matthew Labenz',output.width/2,map.height+creditH/2,output.width-16);return;
             }
             const fit=settings.format==='fit'||settings.format==='fitHD';
             let [W,H]=spcoaV232Formats[settings.format]||spcoaV232Formats.wide;
@@ -7436,7 +7378,7 @@ if (!__MP_CHILD) {
             }
             const top=[brandBar,title,sub,time,takeaway,brand].filter(b=>b?.edge==='top');
             const bottom=[title,sub,takeaway,brand].filter(b=>b?.edge==='bottom');
-            const credit=block('SPCOA Mesoanalysis · 3-km HRRR-based guidance',17,500,1.15,1,'bottom-center',theme.muted);
+            const credit=block('SPCOA Mesoanalysis · 3-km HRRR-based guidance · Visualization by Matthew Labenz',17,500,1.15,1,'bottom-center',theme.muted);
             bottom.push(credit);
             if(brandBar?.edge==='bottom')bottom.push(brandBar);
             const total=bs=>bs.reduce((sum,b)=>sum+b.height+gap,0);
@@ -7456,7 +7398,7 @@ if (!__MP_CHILD) {
                     let x=p+inset;
                     const logoSize=Math.round((header?62:53)*s);
                     for(const im of logos){
-                        // The original NOAA/NWS asset contains two adjacent logos.
+                        // A wide logo may require a wider layout slot.
                         // Give it a wide slot instead of shrinking both into one square.
                         const isSite=settings.brandLogoMode==='site';
                         const slot=isSite?Math.max(logoSize,Math.min(Math.round(logoSize*3),Math.round(logoSize*im.naturalWidth/im.naturalHeight))):logoSize;
@@ -7670,8 +7612,7 @@ if (!__MP_CHILD) {
                 <label>Takeaway icon<select data-gs="compactIcon"><option value="none">None</option><option value="storm">Thunderstorm</option><option value="snow">Snow</option><option value="wind">Wind</option><option value="info">Information</option></select></label>
                 <label>Floating legend size (%)<input type="range" data-gs="compactLegendSize" min="65" max="135" value="100"></label>
                 <label>Floating panel opacity (%)<input type="range" data-gs="compactOpacity" min="70" max="100" value="96"></label>
-                <label>Logo size<input type="range" data-gs="compactLogoSize" min="35" max="100" value="76"></label>
-                <p class="gs-note">Use Fit to map for a full-width map without cropping. The corner choices below control floating legend placement; non-corner choices use automatic corners. Overlapping legends move to a free corner. Office branding, if enabled, is always in the header.</p>
+                <p class="gs-note">Use Fit to map for a full-width map without cropping. The corner choices below control floating legend placement; non-corner choices use automatic corners. Overlapping legends move to a free corner.</p>
                 </div></details>
                 <label>Headline<input data-gs="title" maxlength="120" value="Mesoscale Analysis" placeholder="e.g. Snow developing across western Nebraska"></label>
                 <label>Subtitle<input data-gs="subtitle" maxlength="140" placeholder="Optional description of the analysis"></label>
@@ -7698,19 +7639,6 @@ if (!__MP_CHILD) {
                 <label>Custom wording<input data-gs="legendCustomText" maxlength="180" placeholder="Separate labels with |"></label>
                 <p class="gs-note" data-gs="legendCustomHint">Defaults use qualitative descriptions, not official hazard thresholds.</p>
                 </div></details>
-                <details class="gs-layout"><summary>Optional office branding</summary>
-                <div class="gs-placement"><label class="gs-check"><input type="checkbox" data-gs="brandEnabled"> Show office branding</label>
-                <label>Office / organization<input data-gs="brandText" maxlength="100" placeholder="e.g. NWS North Platte, NE"></label>
-                <label>Secondary branding line<input data-gs="brandSub" maxlength="100" placeholder="Optional tagline or office identifier"></label>
-                <label>Branding style<select data-gs="brandStyle"><option value="header">Professional header</option><option value="footer">Clean footer</option><option value="badge">Compact accent badge</option><option value="text">Minimal text</option></select></label>
-                <label>Website / URL<input data-gs="brandUrl" maxlength="140" placeholder="e.g. weather.gov/lbf"></label>
-                <label class="gs-check"><input type="checkbox" data-gs="brandShowTime" checked> Show time reference in footer</label>
-                <label>Logos<select data-gs="brandLogoMode"><option value="site" selected>Existing NOAA / NWS logos</option><option value="custom">Custom uploaded logos</option><option value="none">No logos</option></select></label>
-                <label>Logo 1 (optional)<input type="file" data-gs="brandLogo1" accept="image/png,image/jpeg,image/webp"></label><button type="button" data-gs="brandClear1">Remove logo 1</button>
-                <label>Logo 2 (optional)<input type="file" data-gs="brandLogo2" accept="image/png,image/jpeg,image/webp"></label><button type="button" data-gs="brandClear2">Remove logo 2</button>
-                <p class="gs-note" data-gs="brandLogoStatus">The existing site logos are used automatically. Custom logos remain optional.</p>
-                <label>Brand position<select data-gs="brandPosition"><option value="top-left">Top left</option><option value="top-center">Top center</option><option value="top-right">Top right</option><option value="bottom-left">Bottom left</option><option value="bottom-center">Bottom center</option><option value="bottom-right" selected>Bottom right</option></select></label>
-                <p class="gs-note">Header and footer span the graphic width. Website text is editable or can be left blank. Branding preferences and logos are saved in this browser when local storage is available. Use office names and logos only when authorized; branding is off by default.</p></div></details>
                 <label>Output size<select data-gs="format"><option value="fit" selected>Fit to map · 1600 px wide</option><option value="wide">Landscape · 1600 × 900</option><option value="hd">Full HD · 1920 × 1080</option><option value="qhd">Quad HD · 2560 × 1440</option><option value="fitHD">Fit to map · 2560 px wide</option><option value="square">Square · 1200 × 1200</option><option value="portrait">Portrait · 1080 × 1350</option><option value="map">Clean map only</option></select></label>
                 <label>Valid times<select data-gs="timeMode"><option value="local">Browser local time</option><option value="utc">UTC</option></select></label>
                 <label>Theme<select data-gs="theme"><option value="navy">Dark blue</option><option value="light">Light</option><option value="neutral">Neutral gray</option></select></label>
@@ -7727,66 +7655,15 @@ if (!__MP_CHILD) {
             const get=key=>dialog.querySelector(`[data-gs="${key}"]`);
             const canvas=get("canvas"), status=get("status");
             let source=null,busy=false,valid=false,actionBusy=false,sequence=0;
-            const keys=["studioLayout","compactHeader","compactTitleSize","compactColor","compactAccent","compactIssued","compactIssueTime","compactTakePosition","compactTakeWidth","compactIcon","compactLegendSize","compactOpacity","compactLogoSize","title","subtitle","takeaway","format","theme","timeMode","titlePosition","subtitlePosition","takeawayPosition","legendPosition","legendLabelMode","radarKeyEnabled","radarLabelMode","radarPosition","mrmsPosition","mrmsLayout","mrmsLabelMode","mrmsSize","technicalFooter","brandEnabled","brandText","brandSub","brandStyle","brandPosition","brandUrl","brandShowTime","brandLogoMode"];
+            const keys=["studioLayout","compactHeader","compactTitleSize","compactColor","compactAccent","compactIssued","compactIssueTime","compactTakePosition","compactTakeWidth","compactIcon","compactLegendSize","compactOpacity","title","subtitle","takeaway","format","theme","timeMode","titlePosition","subtitlePosition","takeawayPosition","legendPosition","legendLabelMode","radarKeyEnabled","radarLabelMode","radarPosition","mrmsPosition","mrmsLayout","mrmsLabelMode","mrmsSize","technicalFooter" ];
             const customLabels=Object.create(null);
-            const brandKeys=['brandEnabled','brandText','brandSub','brandStyle','brandPosition','brandUrl','brandShowTime','brandLogoMode'];
-            const brandBooleans=['brandEnabled','brandShowTime'];
-            const compactKeys=['studioLayout','compactHeader','compactTitleSize','compactColor','compactAccent','compactIssued','compactTakePosition','compactTakeWidth','compactIcon','compactLegendSize','compactOpacity','compactLogoSize'];
+            const compactKeys=['studioLayout','compactHeader','compactTitleSize','compactColor','compactAccent','compactIssued','compactTakePosition','compactTakeWidth','compactIcon','compactLegendSize','compactOpacity'];
             const compactStorage='spcoa.graphicsStudio.compact.v289';
             try{const saved=JSON.parse(localStorage.getItem(compactStorage)||'{}');for(const k of compactKeys){const el=get(k);if(k==='compactIssued'){if(typeof saved[k]==='boolean')el.checked=saved[k];}else if(typeof saved[k]==='string'&&(el.tagName!=='SELECT'||Array.from(el.options).some(o=>o.value===saved[k])))el.value=saved[k];}}catch(_){}
             function saveCompact(){try{localStorage.setItem(compactStorage,JSON.stringify(Object.fromEntries(compactKeys.map(k=>[k,k==='compactIssued'?get(k).checked:get(k).value]))));}catch(_){}}
-            const brandStorage='spcoa.graphicsStudio.branding.v261';
-            const brandImages=[null,null],brandData=[null,null],logoSerial=[0,0];
-            let logoLoading=0,siteLogo=null,siteLogoError="";
-            const readBrand=()=>Object.fromEntries(brandKeys.map(k=>[k,brandBooleans.includes(k)?get(k).checked:get(k).value]));
-            function saveBrand(){try{localStorage.setItem(brandStorage,JSON.stringify({...readBrand(),logos:brandData}));}catch(e){get('brandLogoStatus').textContent='Branding is available for this session; browser storage is unavailable or full.';}}
-            const decodeLogo=url=>new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>resolve(im);im.onerror=()=>reject(new Error('Could not decode logo image'));im.src=url;});
-            const settings=()=>({...Object.fromEntries(keys.map(key=>[key,['brandEnabled','brandShowTime','radarKeyEnabled','technicalFooter','compactIssued'].includes(key)?get(key).checked:key==='compactIssueTime'?(get(key).value?new Date(get(key).value).toISOString():''):get(key).value])),brandImages:get('brandLogoMode').value==='site'?(siteLogo?[siteLogo]:[]):get('brandLogoMode').value==='custom'?brandImages.slice():[],legendCustomLabels:{...customLabels}});
-            function siteLogoStatus(){
-                if(get('brandLogoMode').value==='site')get('brandLogoStatus').textContent=siteLogo?'Using the same NOAA / NWS logos as the viewer.':siteLogoError||'Loading the viewer logo asset…';
-                else if(get('brandLogoMode').value==='none')get('brandLogoStatus').textContent='No logos selected.';
-                else get('brandLogoStatus').textContent=brandImages.some(Boolean)?'Custom logos ready.':'Upload authorized custom logo images.';
-            }
-            async function loadSiteLogo(){
-                logoLoading++;controls();siteLogoStatus();
-                let url,timeout;
-                try{
-                    // Reuse the logo already referenced by index.html, not a new external image.
-                    const existing=Array.from(document.images).find(im=>{try{return new URL(im.currentSrc||im.src,document.baseURI).pathname.split('/').pop().toLowerCase()==='noaanwslogos.png';}catch(_){return false;}});
-                    const asset=new URL(existing?.currentSrc||existing?.src||'NOAANWSLogos.png',document.baseURI);
-                    if(asset.origin!==location.origin)throw new Error('Viewer logo is not same-origin.');
-                    const controller=new AbortController();timeout=setTimeout(()=>controller.abort(),12000);
-                    const response=await fetch(asset.href,{mode:'same-origin',signal:controller.signal});
-                    if(!response.ok)throw new Error('Logo HTTP '+response.status);
-                    const blob=await response.blob();url=URL.createObjectURL(blob);
-                    siteLogo=await decodeLogo(url);
-                    if(!siteLogo.naturalWidth||!siteLogo.naturalHeight)throw new Error('Empty logo image.');
-                }catch(error){siteLogo=null;siteLogoError='Existing logos unavailable; select Custom uploaded logos or No logos. '+(error.message||error);console.warn('[SPCOA V262] Viewer logo unavailable',error);}
-                finally{clearTimeout(timeout);if(url)URL.revokeObjectURL(url);logoLoading--;siteLogoStatus();controls();render();}
-            }
-            async function loadLogo(index,file){
-                const token=++logoSerial[index];logoLoading++;controls();
-                let url;
-                try{
-                    if(!file||!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>5*1024*1024)throw new Error('Choose a PNG, JPEG or WebP image of 5 MB or less.');
-                    url=URL.createObjectURL(file);const im=await decodeLogo(url);
-                    const ratio=Math.min(1,384/Math.max(im.naturalWidth,im.naturalHeight));
-                    const tmp=document.createElement('canvas');tmp.width=Math.max(1,Math.round(im.naturalWidth*ratio));tmp.height=Math.max(1,Math.round(im.naturalHeight*ratio));tmp.getContext('2d').drawImage(im,0,0,tmp.width,tmp.height);
-                    const data=tmp.toDataURL('image/png'),decoded=await decodeLogo(data);
-                    if(token!==logoSerial[index])return;
-                    brandImages[index]=decoded;brandData[index]=data;get('brandLogoStatus').textContent='Logo '+(index+1)+' loaded.';saveBrand();render();
-                }catch(e){if(token===logoSerial[index])get('brandLogoStatus').textContent=e.message||String(e);}
-                finally{if(url)URL.revokeObjectURL(url);logoLoading--;controls();}
-            }
-            async function restoreBrand(){
-                try{
-                    const stored=JSON.parse(localStorage.getItem(brandStorage)||'null');if(!stored)return;
-                    for(const key of brandKeys){if(brandBooleans.includes(key)){if(typeof stored[key]==='boolean')get(key).checked=stored[key];}else if(typeof stored[key]==='string'){const el=get(key);if(el.tagName!=='SELECT'||Array.from(el.options).some(o=>o.value===stored[key]))el.value=stored[key].slice(0,el.maxLength>0?el.maxLength:200);}}
-                    logoLoading++;controls();
-                    try{await Promise.all([0,1].map(async i=>{const data=stored.logos?.[i],token=logoSerial[i];if(typeof data==='string'&&data.startsWith('data:image/png;base64,')&&data.length<2*1024*1024){try{const im=await decodeLogo(data);if(token===logoSerial[i]){brandData[i]=data;brandImages[i]=im;}}catch(_){}}}));siteLogoStatus();}
-                    finally{logoLoading--;controls();render();}
-                }catch(_){/* optional browser persistence; no effect on export */}
-            }
+            // V296: never restore old organization names or logo images.
+            try{localStorage.removeItem('spcoa.graphicsStudio.branding.v261');}catch(_){}
+            const settings=()=>({...Object.fromEntries(keys.map(key=>[key,['radarKeyEnabled','technicalFooter','compactIssued'].includes(key)?get(key).checked:key==='compactIssueTime'?(get(key).value?new Date(get(key).value).toISOString():''):get(key).value])),brandEnabled:false,brandImages:[],brandLogoMode:'none',legendCustomLabels:{...customLabels}});
             const selectedLegend=()=>source?.panels.map(p=>p.legendSpec).find(spec=>spcoaV239LegendKey(spec)===get('legendCustomField').value);
             function updateLegendEditor(rebuild=false){
                 const select=get('legendCustomField'),input=get('legendCustomText'),hint=get('legendCustomHint');
@@ -7807,24 +7684,16 @@ if (!__MP_CHILD) {
             const report=message=>{status.textContent=message;};
             const controls=()=>{
                 const compact=get('studioLayout').value==='compact';
-                const missingSiteLogo=get('brandEnabled').checked&&(compact||['header','footer'].includes(get('brandStyle').value))&&get('format').value!=='map'&&get('brandLogoMode').value==='site'&&!siteLogo;
-                for(const key of ["download","copy","caption","video","gif"])get(key).disabled=busy||actionBusy||!!logoLoading||!valid||(key!=='caption'&&missingSiteLogo);
+                for(const key of ["download","copy","caption","video","gif"])get(key).disabled=busy||actionBusy||!valid;
                 for(const key of ["animation","videoSpeed","videoLoops","videoQuality"])get(key).disabled=busy||actionBusy;
                 get("refresh").disabled=busy||actionBusy;get("close").disabled=busy||actionBusy;
                 button.disabled=busy;
                 get("format").disabled=actionBusy;
-                for(const key of keys.filter(k=>!["format","legendPosition","legendLabelMode","radarKeyEnabled","radarLabelMode","radarPosition","mrmsPosition","mrmsLayout","mrmsLabelMode","mrmsSize","technicalFooter","theme","timeMode"].includes(k)))get(key).disabled=actionBusy||get("format").value==="map"||(["brandText","brandSub","brandStyle","brandPosition","brandUrl","brandShowTime","brandLogoMode"].includes(key)&&!get("brandEnabled").checked);
-                const bar=compact||["header","footer"].includes(get("brandStyle").value), canBrand=!actionBusy&&get("format").value!=="map"&&get("brandEnabled").checked;
-                get("brandPosition").disabled=!canBrand||bar;get("brandUrl").disabled=!canBrand||!bar;get("brandShowTime").disabled=!canBrand||compact||get("brandStyle").value!=="footer";
-                get("brandStyle").disabled=!canBrand||compact;
+                for(const key of keys.filter(k=>!["format","legendPosition","legendLabelMode","radarKeyEnabled","radarLabelMode","radarPosition","mrmsPosition","mrmsLayout","mrmsLabelMode","mrmsSize","technicalFooter","theme","timeMode"].includes(k)))get(key).disabled=actionBusy||get("format").value==="map";
                 for(const k of ["titlePosition","subtitlePosition","takeawayPosition"])get(k).closest("label").hidden=compact;
                 dialog.querySelector("[data-gs-compact]").hidden=!compact||get("format").value==="map";
                 get("compactIssueTime").disabled=actionBusy||!get("compactIssued").checked||get("format").value==="map";
-                get("compactLogoSize").disabled=!canBrand;
                 get("studioLayout").disabled=actionBusy;
-                get("brandLogoMode").disabled=!canBrand||!bar;
-                const custom=get("brandLogoMode").value==='custom';
-                for(let i=1;i<=2;i++){const input=get("brandLogo"+i),clear=get("brandClear"+i);input.disabled=!canBrand||!bar||!!logoLoading||!custom;clear.disabled=!canBrand||!bar||!!logoLoading||!custom||!brandImages[i-1];input.closest('label').hidden=!custom;clear.hidden=!custom;}
                 for(const key of ["legendPosition","radarKeyEnabled","technicalFooter","theme","timeMode"])get(key).disabled=actionBusy;
                 const hasMRMS=source?.panels.some(p=>!!p.mrmsLegendSpec),hasRegularRadar=source?.panels.some(p=>!!p.radarLegendSpec);
                 const radarDisabled=actionBusy||!get('radarKeyEnabled').checked;
@@ -7863,7 +7732,7 @@ if (!__MP_CHILD) {
             function fileName(){const slug=(get("format").value==="map"?"":get("title").value).trim().toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,75);return `${slug||"spcoa-analysis"}-${canvas.width}x${canvas.height}.png`;}
             function copyCaption(){const s=settings();const caption=s.format==="map"?"SPCOA Mesoscale Analysis — see graphic for valid times and sources.":[s.title,s.subtitle,s.takeaway,"SPCOA Mesoscale Analysis — see graphic for valid times and sources."].map(v=>v.trim()).filter(Boolean).join("\n\n");return navigator.clipboard.writeText(caption);}
             async function action(kind){
-                if(!valid||busy||actionBusy||logoLoading)return;actionBusy=true;controls();
+                if(!valid||busy||actionBusy)return;actionBusy=true;controls();
                 try{
                     if(kind==="download"){const blob=await spcoaV232CanvasBlob(canvas);spcoaV232Download(blob,fileName());report("PNG download started.");}
                     else if(kind==="copy"){
@@ -7874,12 +7743,7 @@ if (!__MP_CHILD) {
                 }catch(error){report(`${error.message||error} ${kind==="copy"?"Use Download PNG if copying is blocked.":""}`);}
                 finally{actionBusy=false;controls();}
             }
-            for(const key of keys)get(key).addEventListener("input",()=>{if(!actionBusy){if(brandKeys.includes(key))saveBrand();if(compactKeys.includes(key))saveCompact();if(key==='brandLogoMode')siteLogoStatus();controls();render();}});
-            for(let i=0;i<2;i++){
-                get('brandLogo'+(i+1)).addEventListener('change',e=>{const file=e.target.files?.[0];e.target.value='';if(file&&!actionBusy)void loadLogo(i,file);});
-                get('brandClear'+(i+1)).addEventListener('click',()=>{if(actionBusy)return;logoSerial[i]++;brandImages[i]=brandData[i]=null;get('brandLogoStatus').textContent='Logo '+(i+1)+' removed.';saveBrand();controls();render();});
-            }
-            void (async()=>{await restoreBrand();await loadSiteLogo();})();
+            for(const key of keys)get(key).addEventListener("input",()=>{if(!actionBusy){if(compactKeys.includes(key))saveCompact();controls();render();}});
             get('legendCustomField').addEventListener('change',()=>updateLegendEditor());
             get('legendCustomText').addEventListener('input',()=>{
                 const spec=selectedLegend(),key=spcoaV239LegendKey(spec),defs=spcoaV239Descriptors(spec),value=get('legendCustomText').value.trim();
@@ -7891,7 +7755,7 @@ if (!__MP_CHILD) {
             });
             for(const key of ["download","copy","caption"])get(key).addEventListener("click",()=>void action(key));
             for(const format of ['video','gif'])get(format).addEventListener('click',async()=>{
-                if(!valid||busy||actionBusy||logoLoading||hostGifExporting||savedLayoutApplying)return;
+                if(!valid||busy||actionBusy||hostGifExporting||savedLayoutApplying)return;
                 actionBusy=true;hostGifExporting=true;const oldPng=savePng.disabled,oldVideo=saveVideo?.disabled;
                 savePng.disabled=true;if(saveVideo)saveVideo.disabled=true;controls();
                 try{const message=await spcoaV259StudioVideo({...settings(),videoQuality:get('videoQuality').value,animationFormat:format==='gif'?'gif':'mp4'},get('animation').value,get('videoSpeed').value,get('videoLoops').value,report);report(message);}
@@ -13844,8 +13708,8 @@ function spcoaRadarPlaybackSource(frame){
                 String(frame.offset).padStart(2,"0")+"m")+"/{z}/{x}/{y}.png?v="+a.relativeEpoch]
             : [custom?`${SPCOA_RADAR_PALETTE_PROTOCOL}://tile/{z}/{x}/{y}/t${stamp}`:
                 spcoaRadarPlaybackWmsUrl(frame.time)];
-    const attribution=a.mode==="auto"?"Radar: NWS NEXRAD Level III / Unidata":
-        '<a href="https://mesonet.agron.iastate.edu/ogc/" target="_blank" rel="noopener noreferrer">Radar: IEM / NWS NEXRAD</a>';
+    const attribution=a.mode==="auto"?"Radar: NEXRAD Level III / Unidata":
+        '<a href="https://mesonet.agron.iastate.edu/ogc/" target="_blank" rel="noopener noreferrer">Radar: IEM / NEXRAD</a>';
     return {key,tiles,attribution};
 }
 // Fallback when a saved camera moves while the displayed source was removed.
@@ -14403,7 +14267,7 @@ function spcoaRadarMp4DrawFrame(ctx, image, width, headerHeight) {
     ctx.textAlign = "left";
     ctx.fillStyle = "#d7e7f2";
     ctx.font = `600 ${Math.round(25 * scale)}px Inter, "Segoe UI", Arial, sans-serif`;
-    ctx.fillText("Visualization & Viewer Developed by: Matthew Labenz · NWS North Platte, NE",
+    ctx.fillText("Visualization & Viewer Developed by: Matthew Labenz",
         margin, headerHeight / 2, width * 0.65);
     ctx.textAlign = "right";
     ctx.fillStyle = "#ffffff";
@@ -15590,8 +15454,8 @@ function spcoaRadarRefresh(){
                 : usePalette
                     ? `${SPCOA_RADAR_PALETTE_PROTOCOL}://tile/{z}/{x}/{y}/${bucket}`
                     : spcoaRadarTileUrl(spcoaRadarMode,bucket);
-            const attribution=wantsSingle?'Radar: NWS NEXRAD Level III / Unidata':
-                '<a href="https://mesonet.agron.iastate.edu/ogc/" target="_blank" rel="noopener noreferrer">Radar: Iowa Environmental Mesonet / NWS NEXRAD</a>';
+            const attribution=wantsSingle?'Radar: NEXRAD Level III / Unidata':
+                '<a href="https://mesonet.agron.iastate.edu/ogc/" target="_blank" rel="noopener noreferrer">Radar: Iowa Environmental Mesonet / NEXRAD</a>';
             if(spcoaRadarLivePendingKey){
                 // A prior new observation is already loading: do not create
                 // more MapLibre tile layers or clear the displayed radar.
@@ -29134,7 +28998,7 @@ function spcoaDrawSatelliteExportAttribution(ctx, outW, mapH, mapY = 0) {
         : spcoaReadRadarPrefs().mode==="mrms"
         ? "Radar: NOAA/NCEP MRMS (BREF.QCD + PCPN.TYP)"
         : ["single","auto"].includes(spcoaReadRadarPrefs().mode) &&
-        spcoaRadarActiveKey?.startsWith("n0b|") ? "Radar: NWS NEXRAD Level III / Unidata" : "Radar: IEM / NWS NEXRAD");
+        spcoaRadarActiveKey?.startsWith("n0b|") ? "Radar: NEXRAD Level III / Unidata" : "Radar: IEM / NEXRAD");
     if(spcoaReadMapBackground() === SPCOA_BASEMAP_SATELLITE)credits.push("© Mapbox");
     ctx.fillText(credits.join(" · "),outW - 10,mapY + mapH - 8);
     ctx.restore();
@@ -29427,9 +29291,9 @@ function spcoaPlanExportFooter(outW, options = {}) {
     const swatchW = unit(full ? 34 : 27);
     const swatchGap = unit(full ? 12 : 9);
     const swatchLineW = unit(full ? 7 : 6);
-    const creditFontSize = unit(21);
-    const creditTop = full ? unit(24) : 0;
-    const creditBottom = full ? unit(13) : 0;
+    const creditFontSize = unit(16);
+    const creditTop = unit(3);
+    const creditBottom = unit(7);
     const maxLineWidth = Math.max(1, outW - marginX * 2);
     const measureCtx = document.createElement("canvas").getContext("2d");
     measureCtx.font = `650 ${fontSize}px Inter, "Segoe UI", Arial, sans-serif`;
@@ -29466,7 +29330,7 @@ function spcoaPlanExportFooter(outW, options = {}) {
     if (row.length) rows.push({ entries: row, width: usedWidth });
     if (!rows.length) rows.push({ entries: [], width: 0 });
     const footerH = padY * 2 + rows.length * rowHeight +
-        (full ? creditTop + creditFontSize + creditBottom : 0);
+        (!full ? creditTop + creditFontSize + creditBottom : 0);
 
     return {
         height: footerH,
@@ -29522,13 +29386,13 @@ function spcoaPlanExportFooter(outW, options = {}) {
             ctx.font = `500 ${Math.max(unit(10), Math.round(fontSize * 0.59))}px Arial, sans-serif`;
             ctx.fillText(SPCOA_VIEWER_BUILD, outW - unit(8),
                 footerY + footerH - Math.max(unit(7), Math.round(fontSize * 0.28)));
-            if (full) {
+            if (!full) {
                 ctx.fillStyle = "#66727c";
                 ctx.font = `500 ${creditFontSize}px Inter, "Segoe UI", Arial, sans-serif`;
                 ctx.textAlign = "center";
                 const creditY = footerY + padY * 2 + rows.length * rowHeight +
                     creditTop + creditFontSize / 2;
-                ctx.fillText("Credit: John Stoppkotte, SOO · NWS North Platte, NE", outW / 2, creditY);
+                ctx.fillText("Visualization by Matthew Labenz", outW / 2, creditY);
             }
             ctx.restore();
         }
@@ -29607,7 +29471,7 @@ async function saveCurrentMapPng4k() {
         ctx.textAlign = "left";
         ctx.fillStyle = "#d7e7f2";
         ctx.font = '600 25px Inter, "Segoe UI", Arial, sans-serif';
-        ctx.fillText("Visualization & Viewer Developed by: Matthew Labenz · NWS North Platte, NE", 42, headerH / 2);
+        ctx.fillText("Visualization & Viewer Developed by: Matthew Labenz", 42, headerH / 2);
 
         /* Right: product/data title only. Valid time remains in the footer strip. */
         ctx.textAlign = "right";
@@ -29757,7 +29621,7 @@ async function buildGifFrameCanvas(outW = SPCOA_GIF_PANEL_WIDTH) {
     ctx.textAlign = "left";
     ctx.fillStyle = "#d7e7f2";
     ctx.font = `600 ${Math.max(1, Math.round(25 * layoutScale))}px Inter, \"Segoe UI\", Arial, sans-serif`;
-    ctx.fillText("Visualization & Viewer Developed by: Matthew Labenz · NWS North Platte, NE", Math.round(42 * layoutScale), headerH / 2);
+    ctx.fillText("Visualization & Viewer Developed by: Matthew Labenz", Math.round(42 * layoutScale), headerH / 2);
 
     /* Right: product/data title only. Valid time remains in the footer strip. */
     ctx.textAlign = "right";
@@ -32522,7 +32386,7 @@ function spcoaSndBuildPanel() {
       <div class="ss-actions"><label class="ss-parcel-control"><span>Parcel</span><select id="ss-parcel-mode" aria-label="Parcel type"><option value="ml" selected>Mixed Layer</option><option value="sb">Surface Based</option><option value="mu">Most Unstable</option></select></label>
       <label class="ss-compare"><input type="checkbox" id="ss-compare"> Previous hour</label>
       <button type="button" id="ss-save">Save PNG</button><button type="button" id="ss-close" aria-label="Close sounding">✕</button></div></div>
-      <div class="ss-body"><div class="ss-meta-row"><span id="ss-credit">Sounding created by: Matthew Labenz · NWS North Platte, NE · Built with SHARPpy + Peters ECAPE</span><span id="ss-omega-status" role="status" aria-live="polite">Omega: waiting</span><span id="ss-status" role="status" aria-live="polite"></span></div>
+      <div class="ss-body"><div class="ss-meta-row"><span id="ss-credit">Sounding created by: Matthew Labenz · Built with SHARPpy + Peters ECAPE</span><span id="ss-omega-status" role="status" aria-live="polite">Omega: waiting</span><span id="ss-status" role="status" aria-live="polite"></span></div>
       <div class="ss-figures"><div class="ss-chart"><canvas id="ss-skew"></canvas></div>
       <div class="ss-chart"><canvas id="ss-hodo"></canvas></div></div>
       <div class="ss-tables" aria-label="Compact SPCOA sounding diagnostics">
