@@ -1,3 +1,4 @@
+/* V300: Graphics Studio uses map-focused layout only; retain clean-map export. */
 /* V299: remove Help disclaimer and footer creator credits; keep creator credit at top. */
 /* V298: remove visible sector and custom-start controls; defensive sidebar branding cleanup. */
 /* V297: sole personal viewer credit, no office logos or staff affiliation in any export layout. */
@@ -585,7 +586,7 @@ const __MP_CHILD = __MP_PARAMS.get("mpchild") === "1";
 /* V118: A definite marker for checking whether the latest GitHub Pages asset
  * loaded in BOTH the host and the map iframe (which loads this script again).
  * Inspect in DevTools: window.__SPCOA_VIEWER_BUILD  */
-const SPCOA_VIEWER_BUILD = "V299"; // Optional dark operational basemap; V289 Graphics Studio retained
+const SPCOA_VIEWER_BUILD = "V300"; // Optional dark operational basemap; V289 Graphics Studio retained
 window.__SPCOA_VIEWER_BUILD = SPCOA_VIEWER_BUILD;
 console.info(`[SPCOA] ${SPCOA_VIEWER_BUILD} app.js loaded — ${__MP_CHILD ? "map iframe" : "multi-panel host"}`);
 
@@ -7066,7 +7067,7 @@ if (!__MP_CHILD) {
             });
             return out;
         }
-        // V289: map-focused Studio composition. Classic composition remains untouched.
+        // Map-focused Studio composition; clean-map-only output retains its separate renderer.
         // Do not crop geographical content or attribution to force an aspect ratio.
         function spcoaV289ComposeGraphic(source, output, settings) {
             settings={...settings,brandEnabled:false,brandImages:[],brandText:"",brandSub:"",brandUrl:""};
@@ -7223,7 +7224,7 @@ if (!__MP_CHILD) {
         function spcoaV232ComposeGraphic(source, output, settings) {
             settings={...settings,brandEnabled:false,brandImages:[],brandText:"",brandSub:"",brandUrl:""};
             if (!source?.panels?.length) throw new Error('Capture a map first.');
-            if(settings.studioLayout==='compact'&&settings.format!=='map')return spcoaV289ComposeGraphic(source,output,settings);
+            if(settings.format!=='map')return spcoaV289ComposeGraphic(source,output,{...settings,studioLayout:'compact'});
             const legendPosition=settings.legendPosition||'original';
             const theme=spcoaV232Themes[settings.theme]||spcoaV232Themes.navy;
             const commonTime=spcoaV235CommonTime(source), timeMode=settings.timeMode||'local';
@@ -7503,7 +7504,7 @@ if (!__MP_CHILD) {
             dialog.setAttribute("aria-labelledby","gs-heading");
             dialog.innerHTML=`<div class="gs-head"><div><h2 id="gs-heading">Graphics Studio</h2><p>Turn your current SPCOA analysis into a shareable graphic or animated MP4/GIF.</p></div><button type="button" data-gs="close" aria-label="Close Graphics Studio">Close</button></div>
                 <div class="gs-body"><div class="gs-controls">
-                <label>Graphic layout<select data-gs="studioLayout"><option value="compact" selected>Map-focused · Compact header</option><option value="classic">Classic · Original Studio</option></select></label>
+                <select data-gs="studioLayout" hidden style="display:none" aria-hidden="true"><option value="compact" selected>Map-focused</option></select>
                 <details class="gs-layout" data-gs-compact open><summary>Map-focused appearance</summary><div class="gs-placement">
                 <label>Banner height (at 1600 px)<input data-gs="compactHeader" type="range" min="80" max="150" value="104"></label>
                 <label>Headline size<input data-gs="compactTitleSize" type="range" min="24" max="52" value="42"></label>
@@ -7536,7 +7537,7 @@ if (!__MP_CHILD) {
                 <label data-gs-mrms>MRMS legend layout<select data-gs="mrmsLayout"><option value="auto" selected>Automatic (fits position)</option><option value="horizontal">Horizontal (four across)</option><option value="stacked">Stacked (four rows)</option></select></label>
                 <label data-gs-mrms>MRMS intensity labels<select data-gs="mrmsLabelMode"><option value="public" selected>Light / Moderate / Heavy</option><option value="numeric">Numerical only (dBZ)</option><option value="both">Descriptive + numerical</option></select></label>
                 <label data-gs-mrms>MRMS legend size<select data-gs="mrmsSize"><option value="small">Small</option><option value="normal" selected>Normal</option><option value="large">Large</option></select></label>
-                <p class="gs-note" data-gs-mrms>MRMS descriptions show relative reflectivity, not precipitation rate. In Classic mode a conflicting map-corner legend moves below the map; Map-focused mode chooses another free corner.</p>
+                <p class="gs-note" data-gs-mrms>MRMS descriptions show relative reflectivity, not precipitation rate. Overlapping map-corner legends move to another free corner.</p>
                 <p class="gs-note">Radar intensity descriptions are approximate and depend on precipitation type. High reflectivity alone does not confirm hail.</p>
                 <label class="gs-check"><input type="checkbox" data-gs="technicalFooter"> Show technical information</label>
                 <p class="gs-note">Keep off for a compact footer with observation times. Enable to identify all plotted contours, wind barbs and other technical layers. Data attribution is always retained.</p>
