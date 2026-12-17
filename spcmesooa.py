@@ -1,3 +1,4 @@
+# V294: literal SHERBE equation, signed tile encoding, and missing-data QC.
 # V291: add derived SHERBE contour-only product; existing run modes retained.
 # SPCOA / SFCOA-HRRR MESOANALYSIS TILE GENERATOR
 # COMPLETE GOOGLE COLAB BACKEND
@@ -3426,7 +3427,7 @@ CONTOUR_PRODUCTS['sherbe_contours'] = {
                          'lapse_rate_0_3km', 'lapse_rate_700_500hPa'],
     'derived_type': 'sherbe', 'composite_key': 'sherbe_contours',
     'name': 'SHERBE (Effective Shear)', 'short_name': 'SHERBE',
-    'units': '', 'source_units': '1', 'scale': 0.01, 'offset': 0.0,
+    'units': '', 'source_units': '1', 'scale': 0.01, 'offset': -100.0,
     'conversion': 'identity', 'contour_interval': 0.25,
     'contour_levels': None, 'contour_anchor': 0.5,
     'contour_minimum': 0.5, 'contour_maximum': None,
@@ -6566,7 +6567,7 @@ SPC_CONTOUR_MIN_SUPPORT_WEIGHT = 0.42
 SPC_CONTOUR_MAX_GAP_RADIUS_KM = 15.0
 SPC_CONTOUR_MIN_NEARBY_SUPPORT = 0.35
 SPC_CONTOUR_LOG_MASK_DIAGNOSTICS = True
-SPC_CONTOUR_DIAGNOSTIC_KEYS = ('microburst_composite', 'srh_eff')
+SPC_CONTOUR_DIAGNOSTIC_KEYS = ('microburst_composite', 'srh_eff', 'sherbe_contours')
 SPC_CONTOUR_DIAGNOSTIC_CACHE = {}
 
 
@@ -6627,20 +6628,20 @@ def smooth_spc_composite_for_contours(value, smoothing_km, spacing_km):
 _SPC_SMOOTHED_COMPOSITE_CACHE = {}
 
 def calculate_sherbe(u, v, lapse03, lapse75):
-    """SHERBE = (EBWD/27)*(LR03/5.2)*(LR75/5.6).
+    """Literal SHERBE equation using m/s and K/km (or deg C/km).
 
-    Inputs: native m/s wind differences and K/km lapse rates.
-    Preserve missing data; set nonpositive lapse-rate contributions to zero
-    so stable layers cannot generate positive severe-environment scores.
+    Preserve native zero, negative lapse rates, and genuine missing data.
+    No CAPE threshold, inferred zero, or ingredient clipping.
     """
-    u, v, lapse03, lapse75 = (np.asarray(a, dtype=np.float32)
+    u, v, lapse03, lapse75 = (np.asarray(a, dtype=np.float64)
                               for a in (u, v, lapse03, lapse75))
     if not (u.shape == v.shape == lapse03.shape == lapse75.shape):
         raise ValueError('SHERBE source grids must have identical shapes')
     valid = np.isfinite(u) & np.isfinite(v) & np.isfinite(lapse03) & np.isfinite(lapse75)
-    result = (np.hypot(u, v) / 27.0 * np.maximum(lapse03, 0.0) / 5.2
-              * np.maximum(lapse75, 0.0) / 5.6)
-    return np.where(valid, result, np.nan).astype(np.float32)
+    with np.errstate(invalid='ignore', over='ignore'):
+        ebwd = np.hypot(u, v)
+        result = (lapse03 / 5.2) * (lapse75 / 5.6) * (ebwd / 27.0)
+    return np.where(valid & np.isfinite(result), result, np.nan).astype(np.float32)
 
 
 def calculate_native_sherbe(ds, product):
@@ -6648,10 +6649,57 @@ def calculate_native_sherbe(ds, product):
     for i, name in enumerate(fields):
         units = str(ds[name].attrs.get('units', '')).strip().lower()
         normalized = units.replace(' ', '').replace('**', '').replace('^', '').replace('°', '')
-        allowed = ('ms-1', 'm/s', 'm.s-1') if i < 2 else ('kkm-1', 'k/km', 'ckm-1', 'c/km', 'k.km-1', 'c.km-1', 'degckm-1', 'degc/km')
+        allowed = ('ms-1', 'm/s', 'm.s-1') if i < 2 else (
+            'kkm-1', 'k/km', 'ckm-1', 'c/km', 'k.km-1', 'c.km-1', 'degckm-1', 'degc/km')
         if units and normalized not in allowed:
             raise ValueError(f'SHERBE: unexpected units for {name}: {units!r}')
-    return calculate_sherbe(*(get_2d_field(ds, name) for name in fields))
+    u, v, lr03, lr75 = (get_2d_field(ds, name) for name in fields)
+    for name, values in zip(fields, (u, v, lr03, lr75)):
+        valid = np.isfinite(values)
+        bounds = (f'{values[valid].min():.3f} to {values[valid].max():.3f}'
+                  if valid.any() else 'no finite values')
+        print(f'    SHERBE ingredient {name}: {bounds}; missing={(~valid).sum():,}')
+    result = calculate_sherbe(u, v, lr03, lr75)
+    valid = np.isfinite(result)
+    bounds = (f'{result[valid].min():.3f} to {result[valid].max():.3f}'
+              if valid.any() else 'no finite values')
+    print(f'    SHERBE source QC: range={bounds}; missing shear pair={(~np.isfinite(u) & ~np.isfinite(v)).sum():,}; '
+          f'zeros={(result == 0).sum():,}; negatives={(result < 0).sum():,}; '
+          f'missing={(~valid).sum():,}; valid={valid.sum():,}/{result.size:,}')
+    # The signed offset in metadata permits negative values without losing
+    # 0.01 precision. Fail explicitly instead of silently clipping extremes.
+    lo = float(product['offset']); hi = lo + 65534 * float(product['scale'])
+    if np.any(valid & ((result < lo) | (result > hi))):
+        raise ValueError(f'SHERBE exceeds signed tile encoding range [{lo}, {hi}]')
+    return result
+
+
+def smooth_sherbe_for_contours(raw, smoothing_km, spacing_km):
+    """Smooth finite formula values, not unknown cells.
+
+    Unlike generic display smoothing, do not erase valid boundary cells
+    merely because their Gaussian support is low, and never infill unknowns.
+    """
+    raw = np.asarray(raw, dtype=np.float32)
+    if raw.ndim != 2 or not np.isfinite(smoothing_km) or smoothing_km < 0 or len(spacing_km) != 2 or not all(np.isfinite(v) and v > 0 for v in spacing_km):
+        raise ValueError('Invalid SHERBE smoothing settings')
+    valid = np.isfinite(raw)
+    result = raw.copy()
+    sigma = tuple(float(smoothing_km) / float(v) for v in spacing_km)
+    if smoothing_km > 0 and np.any(valid):
+        weights = gaussian_filter(valid.astype(np.float32), sigma=sigma, mode='constant', cval=0)
+        totals = gaussian_filter(np.where(valid, raw, 0.0), sigma=sigma, mode='constant', cval=0)
+        np.divide(totals, weights, out=result,
+                  where=valid & (weights >= SPC_CONTOUR_MIN_SUPPORT_WEIGHT))
+    else:
+        weights = valid.astype(np.float32)
+    SPC_CONTOUR_DIAGNOSTIC_CACHE[id(result)] = {
+        'original_valid': valid,
+        'repaired': np.zeros_like(valid),
+        'remaining_missing': ~valid,
+        'support': weights,
+    }
+    return result
 
 
 def get_composite_contour_data(ds, product):
@@ -6675,10 +6723,12 @@ def get_composite_contour_data(ds, product):
             raw = np.abs(raw)  # native SPCOA DCAPE is negative
     else:
         raise KeyError(f'Unrecognized SPC composite contour product: {name}')
-    smoothed = smooth_spc_composite_for_contours(raw, smoothing_km, spacing_km)
     if name == 'sherbe_contours':
-        # Do not invent a SHERBE value where a source ingredient was missing.
-        smoothed[~np.isfinite(raw)] = np.nan
+        smoothed = smooth_sherbe_for_contours(raw, smoothing_km, spacing_km)
+        print(f'    SHERBE smoothing QC: finite before={np.isfinite(raw).sum():,}; '
+              f'after={np.isfinite(smoothed).sum():,}; missing mask unchanged={np.array_equal(np.isfinite(raw), np.isfinite(smoothed))}')
+    else:
+        smoothed = smooth_spc_composite_for_contours(raw, smoothing_km, spacing_km)
     if name in SPC_CONTOUR_DIAGNOSTIC_KEYS:
         detail = SPC_CONTOUR_DIAGNOSTIC_CACHE.get(id(smoothed))
         if detail is not None:
@@ -10394,7 +10444,7 @@ def preview_six_spc_composites(ds, run_id):
         maximum=np.nanmax(arr) if np.isfinite(arr).any() else np.nan
         # Keep each native composite's EXISTING levels/colors; only the six
         # newly derived products use the SPC 1,3,5,... contour sequence.
-        plot_max=int(np.floor(maximum)) if np.isfinite(maximum) else 0
+        plot_max=(float(maximum) if key == 'sherbe_contours' else int(np.floor(maximum))) if np.isfinite(maximum) else 0
         if key != 'dcape' and not key.startswith('srh_'):
             plot_max=min(60, plot_max)  # SRH is m²/s² and must not be capped at 60
         if prod.get('contour_maximum') is not None:
