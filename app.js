@@ -583,7 +583,7 @@ const __MP_CHILD = __MP_PARAMS.get("mpchild") === "1";
 /* V118: A definite marker for checking whether the latest GitHub Pages asset
  * loaded in BOTH the host and the map iframe (which loads this script again).
  * Inspect in DevTools: window.__SPCOA_VIEWER_BUILD  */
-const SPCOA_VIEWER_BUILD = "V291"; // Optional dark operational basemap; V289 Graphics Studio retained
+const SPCOA_VIEWER_BUILD = "V292"; // Optional dark operational basemap; V289 Graphics Studio retained
 window.__SPCOA_VIEWER_BUILD = SPCOA_VIEWER_BUILD;
 console.info(`[SPCOA] ${SPCOA_VIEWER_BUILD} app.js loaded — ${__MP_CHILD ? "map iframe" : "multi-panel host"}`);
 
@@ -2517,6 +2517,7 @@ function spcoaInstallGoesControls() {
     const changed = () => spcoaSaveGoesPrefs({product:product.value,opacity:opacity.value,timeMode:mode.value});
     product.addEventListener("change",changed);
     mode.addEventListener("change",changed);
+    display.addEventListener("change",changed);
     opacity.addEventListener("input", () => { pct.textContent = opacity.value + "%"; changed(); });
     const after = document.getElementById("spcoa-map-background-controls");
     if (after && after.parentElement) after.insertAdjacentElement("afterend",panel);
@@ -3263,7 +3264,7 @@ function spcoaL3EnsureScan(site){
         if(typeof spcoaRadarPlayback!=="undefined" && spcoaRadarPlayback.active)return null;
         const active=spcoaReadRadarPrefs();
         if(!["single","auto"].includes(active.mode)||spcoaL3DesiredSite(active)!==site)return null;
-        spcoaL3Data={site,filename:key,scan,version:++spcoaL3Version};
+        spcoaL3Data=spcoaNBM292Remember({site,filename:key,scan,version:++spcoaL3Version});
         spcoaL3AutoFailedUntil.delete(site);
         spcoaL3Error="";spcoaL3LastPoll=Date.now();
         if(__MP_CHILD && typeof spcoaRadarSchedule==="function")spcoaRadarSchedule(20);
@@ -3290,16 +3291,81 @@ function spcoaL3EnsureScan(site){
     spcoaL3Request={site,promise,controller};
     return promise;
 }
+// V292: independent, live-validated SPCOA NBM decoder; no third-party credentials.
+const spcoaNBM292=(()=>{
+/* SPCOA standalone NBM test — independent implementation of WMO GRIB2
+   templates 3.30, 5.0, 5.2 and 5.3. No third-party service credentials.
+   Reference: https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/
+*/
+const HOUR=3600000, BASE='https://noaa-nbm-grib2-pds.s3.amazonaws.com';
+const TYPES=[{id:'rain',label:'Rain',lo:1,hi:2,color:[45,170,75]}, {id:'snow',label:'Snow',lo:5,hi:7,color:[85,166,246]}, {id:'ice',label:'Ice pellets',lo:8,hi:9,color:[153,106,219]}, {id:'frzr',label:'Freezing rain',lo:3,hi:4,color:[231,101,164]}];
+const assert=(v,m)=>{if(!v)throw Error(m)};
+const pad=(n,w=2)=>String(n).padStart(w,'0');
+const iso=t=>new Date(t).toISOString().replace('T',' ').slice(0,16)+' UTC';
+function nbmURL(cycle,lead){const d=new Date(cycle),h=pad(d.getUTCHours()),day=d.toISOString().slice(0,10).replaceAll('-','');return `${BASE}/blend.${day}/${h}/core/blend.t${h}z.core.f${pad(lead,3)}.co.grib2`}
+function indexFields(s,lead){const rows=s.trim().split(/\r?\n/).map(line=>{const p=line.split(':');return {offset:Number(p[1]),param:p[3],level:p[4],step:p[5],extra:p[6]}});assert(rows.length>1&&rows.every((r,i)=>Number.isSafeInteger(r.offset)&&r.offset>=0&&(!i||r.offset>rows[i-1].offset)),'Invalid index offsets');return TYPES.map(t=>{const i=rows.findIndex(r=>r.param==='PTYPE'&&r.level==='surface'&&r.step===`${lead} hour fcst`&&r.extra===`prob >=${t.lo} <${t.hi}`);assert(i>=0&&i+1<rows.length,`Missing ${t.label} inventory message`);return {type:t.id,start:rows[i].offset,end:rows[i+1].offset-1}})}
+function groupRanges(fields){const groups=[];for(const f of [...fields].sort((a,b)=>a.start-b.start)){const last=groups.at(-1);if(last&&last.end+1===f.start){last.end=f.end;last.fields.push(f)}else groups.push({start:f.start,end:f.end,fields:[f]})}return groups}
+function signmag(d,o,n){let v=d.getUint8(o)&127;for(let i=1;i<n;i++)v=v*256+d.getUint8(o+i);return d.getUint8(o)&128?-v:v}
+class Bits{constructor(bytes,start,end){this.a=bytes;this.p=start*8;this.end=end*8} read(n){assert(n>=0&&n<=32&&this.p+n<=this.end,'Packed bit stream out of bounds');let v=0;while(n){let bit=this.p%8,k=Math.min(n,8-bit);v=v*2**k+((this.a[Math.floor(this.p/8)]>>(8-bit-k))&((1<<k)-1));this.p+=k;n-=k}return v}align(){this.p=Math.ceil(this.p/8)*8}}
+function decodeGRIB(buf){const a=new Uint8Array(buf),d=new DataView(buf);assert(a.length>=20&&d.getUint32(0)===0x47524942&&a[7]===2,'Not GRIB2');assert(d.getBigUint64(8)===BigInt(a.length)&&d.getUint32(a.length-4)===0x37373737,'GRIB2 length/end marker mismatch');const sections={};for(let p=16;p<a.length-4;){assert(p+5<=a.length-4,'Truncated section');const len=d.getUint32(p),id=a[p+4];assert(len>=5&&p+len<=a.length-4&&!sections[id],'Invalid or repeated GRIB section');sections[id]={p,len};p+=len}for(const id of [1,3,4,5,6,7])assert(sections[id],`Missing section ${id}`);
+ const s3=sections[3].p,s5=sections[5].p,s6=sections[6].p,s7=sections[7].p;assert(d.getUint16(s3+12)===30&&sections[3].len>=81,'Only CONUS Lambert template 3.30 supported');
+ const nx=d.getUint32(s3+30),ny=d.getUint32(s3+34),size=nx*ny;assert(nx>1&&ny>1&&size<=12e6&&size===d.getUint32(s3+6),'Invalid grid dimensions');const shape=a[s3+14];let radius=shape===6?6371229:shape===0?6367470:shape===8?6371200:shape===1?d.getUint32(s3+16)*10**(-signmag(d,s3+15,1)):NaN;assert(Number.isFinite(radius)&&radius>6e6&&radius<7e6,'Unsupported Earth shape '+shape);
+ const g={nx,ny,radius,lat1:signmag(d,s3+38,4)/1e6,lon1:d.getUint32(s3+42)/1e6,lad:signmag(d,s3+47,4)/1e6,lov:d.getUint32(s3+51)/1e6,dx:d.getUint32(s3+55)/1000,dy:d.getUint32(s3+59)/1000,scan:a[s3+64],latin1:signmag(d,s3+65,4)/1e6,latin2:signmag(d,s3+69,4)/1e6};assert(g.dx>0&&g.dy>0&&!(g.scan&15)&&!(a[s3+63]&128),'Unsupported grid geometry');
+ const count=d.getUint32(s5+5),tpl=d.getUint16(s5+9),ref=d.getFloat32(s5+11),factor=2**signmag(d,s5+15,2),dec=10**(-signmag(d,s5+17,2)),nb=a[s5+19];assert(count<=size&&[0,2,3].includes(tpl)&&sections[5].len>=(tpl===3?49:tpl===2?47:21),'Unsupported packing template '+tpl);const reader=new Bits(a,s7+5,s7+sections[7].len);const unpack=new Float64Array(count);let order=0,initial=[],minimum=0;
+ if(tpl===0){for(let i=0;i<count;i++)unpack[i]=reader.read(nb)}else{assert(a[s5+21]===1,'Unsupported complex group splitting');const miss=a[s5+22],ng=d.getUint32(s5+31);assert(miss<=2&&ng<=count+1,'Unsupported complex descriptors');if(tpl===3){order=a[s5+47];const oct=a[s5+48];assert([1,2].includes(order)&&oct>=1&&oct<=6,'Unsupported spatial differences');let p=s7+5;assert(p+(order+1)*oct<=s7+sections[7].len,'Truncated differences');for(let i=0;i<order;i++,p+=oct)initial.push(signmag(d,p,oct));minimum=signmag(d,p,oct);reader.p=(p+oct)*8}
+ if(ng===0){unpack.fill(0)}else{const refs=new Float64Array(ng),widths=new Uint8Array(ng),lengths=new Uint32Array(ng);for(let j=0;j<ng;j++)refs[j]=reader.read(nb);reader.align();for(let j=0;j<ng;j++){const w=a[s5+35]+reader.read(a[s5+36]);assert(w<=32,'Unsupported group width');widths[j]=w}reader.align();for(let j=0;j<ng;j++)lengths[j]=d.getUint32(s5+37)+reader.read(a[s5+46])*a[s5+41];lengths[ng-1]=d.getUint32(s5+42);reader.align();let k=0;for(let j=0;j<ng;j++){const w=widths[j],r=refs[j],max=2**w-1,rmax=2**nb-1;assert(k+lengths[j]<=count,'Complex group exceeds point count');for(let i=0;i<lengths[j];i++){const v=reader.read(w);const missing=w?miss&&(v===max||(miss===2&&v===max-1)):miss&&nb&&(r===rmax||(miss===2&&r===rmax-1));unpack[k++]=missing?NaN:r+v}}assert(k===count,'Complex group count mismatch')}
+ if(order){let seen=0,prev=0,prev2=0;for(let i=0;i<count;i++){if(!Number.isFinite(unpack[i]))continue;let v=seen<order?initial[seen]:unpack[i]+minimum+(order===1?prev:2*prev-prev2);prev2=prev;prev=v;unpack[i]=v;seen++}}
+ }
+ const bitmap=a[s6+5];assert(bitmap===255||bitmap===0,'Unsupported bitmap '+bitmap);assert(bitmap!==0||sections[6].len>=6+Math.ceil(size/8),'Truncated bitmap');const values=new Float32Array(size);let k=0;for(let i=0;i<size;i++){const valid=bitmap===255||((a[s6+6+(i>>3)]>>(7-(i&7)))&1);let v=NaN;if(valid){assert(k<count,'Bitmap exceeds packed data');v=(ref+unpack[k++]*factor)*dec}let x,y;if(g.scan&32){x=Math.floor(i/ny);y=i%ny;if((g.scan&16)&&(x%2))y=ny-1-y}else{y=Math.floor(i/nx);x=i%nx;if((g.scan&16)&&(y%2))x=nx-1-x}values[y*nx+x]=v}assert(k===count,'Bitmap/point count mismatch');return {g,values,tpl};
+}
+function mapper(g){const rad=Math.PI/180,lon=x=>((x+180)%360+360)%360-180,phi1=g.latin1*rad,phi2=g.latin2*rad,t=p=>Math.tan(Math.PI/4+p/2),n=Math.abs(phi1-phi2)<1e-10?Math.sin(phi1):Math.log(Math.cos(phi1)/Math.cos(phi2))/Math.log(t(phi2)/t(phi1)),F=Math.cos(phi1)*t(phi1)**n/n,r0=g.radius*F/t(g.lad*rad)**n;function project(lonDeg,lat){const r=g.radius*F/t(lat*rad)**n,theta=n*lon(lonDeg-g.lov)*rad;return [r*Math.sin(theta),r0-r*Math.cos(theta)]}const origin=project(g.lon1,g.lat1);return (lon,lat)=>{const [x,y]=project(lon,lat);return [(x-origin[0])/(g.dx*((g.scan&128)?-1:1)),(y-origin[1])/(g.dy*((g.scan&64)?1:-1))]}}
+function probsAt(grids,xy){const [x,y]=xy,{nx,ny}=grids[0].g;if(x<0||y<0||x>nx-1||y>ny-1)return null;const ix=Math.min(nx-2,Math.floor(x)),iy=Math.min(ny-2,Math.floor(y)),tx=x-ix,ty=y-iy,idx=[iy*nx+ix,iy*nx+ix+1,(iy+1)*nx+ix,(iy+1)*nx+ix+1],w=[(1-tx)*(1-ty),tx*(1-ty),(1-tx)*ty,tx*ty];let p=[0,0,0,0],totalWeight=0;for(let j=0;j<4;j++){if(!w[j]||!grids.every(f=>Number.isFinite(f.values[idx[j]])))continue;for(let k=0;k<4;k++)p[k]+=Math.max(0,grids[k].values[idx[j]])*w[j];totalWeight+=w[j]}if(totalWeight<0.5)return null;return p.map(v=>v/totalWeight)}
+function classify(p,minimum=.05,scale=100){if(!p)return null;const sum=p.reduce((a,b)=>a+b,0);if(sum<minimum*scale||sum<=0)return null;const q=p.map(v=>v/sum),winner=q.indexOf(Math.max(...q));return {winner,q,sum}}
+async function fetchTimeout(url,options={},ms=15000){const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),ms),external=options.signal,onAbort=()=>ctrl.abort();external?.addEventListener('abort',onAbort,{once:true});if(external?.aborted)ctrl.abort();try{const r=await fetch(url,{...options,signal:ctrl.signal});if(!r.ok)throw Error(`HTTP ${r.status}`);if(options.headers?.Range){if(r.status!==206){await r.body?.cancel();throw Error('Server did not honor byte range (expected HTTP 206)')}const b=await r.arrayBuffer();return b}return await r.text()}finally{clearTimeout(timer);external?.removeEventListener('abort',onAbort)}}
+async function loadNBM(target,signal,log){const valid=Math.round(target/HOUR)*HOUR;for(let lead=1;lead<=10;lead++){if(signal.aborted)throw Error('Cancelled');const cycle=valid-lead*HOUR;if(cycle>Date.now())continue;const url=nbmURL(cycle,lead);log(`Trying ${iso(cycle)} F${pad(lead,3)} → ${iso(valid)}`);try{const fields=indexFields(await fetchTimeout(url+'.idx',{signal}),lead),groups=groupRanges(fields),start=performance.now(),buffers=await Promise.all(groups.map(async g=>{const b=await fetchTimeout(url,{signal,headers:{Range:`bytes=${g.start}-${g.end}`}},25000);assert(b.byteLength===g.end-g.start+1,'Range size mismatch');return b}));const fetchMs=performance.now()-start,bytes=buffers.reduce((n,b)=>n+b.byteLength,0),t=performance.now(),out={};groups.forEach((g,i)=>g.fields.forEach(f=>out[f.type]=decodeGRIB(buffers[i].slice(f.start-g.start,f.end-g.start+1))));const grids=TYPES.map(t=>out[t.id]);assert(grids.every(f=>JSON.stringify(f.g)===JSON.stringify(grids[0].g)),'Grid geometries differ');let max=0;const stats=grids.map((f,i)=>{let min=Infinity,m=-Infinity,n=0;for(const v of f.values){if(!Number.isFinite(v))continue;min=Math.min(min,v);m=Math.max(m,v);n++}assert(n&&min>=-0.01&&m<=100.01,`Invalid probability range: ${TYPES[i].label}`);max=Math.max(max,m);return {min,max:m,n,tpl:f.tpl}});assert(max>1.01,'Unexpected probability scale (expected percent; verify before use)');return {cycle,lead,valid,grids,stats,bytes,fetchMs,decodeMs:performance.now()-t,url}}catch(e){if(signal.aborted)throw Error('Cancelled');log(`  ${e.message}`);/* Do not loop on unsupported format: surface the actual decoder failure. */if(!/HTTP 40[34]|HTTP 50[234]|Missing .* inventory|Failed to fetch|NetworkError|Load failed|aborted/i.test(e.message))throw e}}throw Error('No usable NBM cycle in 10 attempts. Check browser network/CORS and requested date.')}
+
+// Exact squared Euclidean nearest-neighbor transform: horizontal scan followed
+// by a lower envelope of vertical parabolas. Only valid >=5% seed cells qualify.
+function donors(grids,maxKm=75){
+ const {nx,ny,dx,dy}=grids[0].g,N=nx*ny,cap=maxKm*1000;
+ const horizontal=new Int32Array(N).fill(-1),out=new Int32Array(N).fill(-1);
+ const good=i=>{let sum=0;for(const g of grids){const v=g.values[i];if(!Number.isFinite(v))return false;sum+=Math.max(0,v)}return sum>=5};
+ for(let y=0;y<ny;y++){const b=y*nx;let last=-1;for(let x=0;x<nx;x++){const i=b+x;if(good(i))last=x;horizontal[i]=last}last=-1;for(let x=nx-1;x>=0;x--){const i=b+x;if(good(i))last=x;const a=horizontal[i];if(last>=0&&(a<0||last-x<x-a))horizontal[i]=last}}
+ const v=new Int32Array(ny),z=new Float64Array(ny+1),f=new Float64Array(ny),dy2=dy*dy;
+ for(let x=0;x<nx;x++){let k=-1;for(let y=0;y<ny;y++){const a=horizontal[y*nx+x];if(a<0){f[y]=Infinity;continue}f[y]=((a-x)*dx)**2;let cut=-Infinity;while(k>=0){const q=v[k];cut=((f[y]-f[q])/dy2+y*y-q*q)/(2*(y-q));if(cut>z[k])break;k--}k++;v[k]=y;z[k]=k===0?-Infinity:cut;z[k+1]=Infinity}if(k<0)continue;let j=0;for(let y=0;y<ny;y++){while(j<k&&z[j+1]<y)j++;const q=v[j],a=horizontal[q*nx+x];if(f[q]+((y-q)*dy)**2<=cap*cap)out[y*nx+x]=q*nx+a}}
+ return out;
+}
+const cache=new Map(),pending=new Map(),failures=new Map();
+const targetHour=t=>Math.round(Number(t)/HOUR)*HOUR;
+function get(t){const hour=targetHour(t);if(cache.has(hour)){const v=cache.get(hour);cache.delete(hour);cache.set(hour,v);return Promise.resolve(v)}if(pending.has(hour))return pending.get(hour);if((failures.get(hour)||0)>Date.now())return Promise.resolve(null);const task=(async()=>{try{const data=await loadNBM(hour,new AbortController().signal,msg=>console.debug('[SPCOA NBM]',msg));data.map=mapper(data.grids[0].g);data.donor=donors(data.grids);cache.set(hour,data);while(cache.size>3)cache.delete(cache.keys().next().value);console.info('[SPCOA NBM] ready',iso(data.valid),data.bytes);return data}catch(e){failures.set(hour,Date.now()+60000);while(failures.size>12)failures.delete(failures.keys().next().value);console.warn('[SPCOA NBM]',e.message);return null}finally{pending.delete(hour)}})();pending.set(hour,task);return task}
+function sample(data,lon,lat){if(!data)return null;const xy=data.map(lon,lat);let p=probsAt(data.grids,xy),c=classify(p);if(c)return {...c,borrowed:false};const [x,y]=xy,{nx,ny,dx,dy}=data.grids[0].g;if(x<0||y<0||x>nx-1||y>ny-1)return null;const i=data.donor[Math.round(y)*nx+Math.round(x)];if(i<0)return null;const km=Math.hypot((i%nx-x)*dx,(Math.floor(i/nx)-y)*dy)/1000;if(km>75)return null;p=data.grids.map(g=>g.values[i]);c=classify(p);return c?{...c,borrowed:true,km}:null}
+return {get,sample,donors,targetHour,stats:()=>({cached:[...cache.keys()].map(iso),pending:[...pending.keys()].map(iso),failed:[...failures.keys()].map(iso)})};
+})();
+// A scan's renderer context is frozen per tile URL revision. Retain a few
+// contexts for the outgoing double-buffer layer; no mode-dependent global
+// recoloring of in-flight tiles.
+const spcoaNBM292Versions=new Map();
+function spcoaNBM292Remember(data){spcoaNBM292Versions.set(data.version,data);while(spcoaNBM292Versions.size>3)spcoaNBM292Versions.delete(spcoaNBM292Versions.keys().next().value);return data}
+function spcoaNBM292Tag(data){return data?.nbm?`ptype:${data.nbm.valid}:${data.nbm.cycle}`:data?.ptypeRequested?'ptype:unavailable':'base'}
+function spcoaNBM292Displayed(){if(!__MP_CHILD)return null;const key=typeof spcoaRadarActiveKey==='string'?spcoaRadarActiveKey:'';const m=key.match(/\|ptype:(\d+):(\d+)/);return m?{valid:Number(m[1]),cycle:Number(m[2])}:null}
+function spcoaNBM292Label(){const p=spcoaReadRadarPrefs();if(!p.enabled||p.mode!=="auto")return "";const d=spcoaNBM292Displayed();return d?' · NBM P-Type valid '+spcoaObsFormat(new Date(d.valid))+' (estimated; unclassified = base colors)':typeof spcoaRadarActiveKey==='string'&&spcoaRadarActiveKey.includes('|ptype:unavailable')?' · NBM unavailable — base reflectivity':''}
+let spcoaNBM292Lut=null;
+function spcoaNBM292Color(data,lon,lat,dbz,base){if(!data?.nbm||dbz<5)return base;const c=spcoaNBM292.sample(data.nbm,lon,lat);if(!c)return base;if(!spcoaNBM292Lut){spcoaNBM292Lut=['rain','snow','ice','freezing'].map(key=>Array.from({length:256},(_,i)=>spcoaRadarInterpolatePalette(SPCOA_POLAR_COLORS[key],Math.max(5,Math.min(65,(i-2)*.5-32)))))}const rgb=spcoaNBM292Lut[c.winner][Math.max(0,Math.min(255,Math.round((dbz+32)*2+2)))];return [rgb[0],rgb[1],rgb[2],base[3]]}
+// Nonblocking live lookup. Keep the previous image visible while model data
+// loads; on completion publish a fresh scan revision, not a mutated tile cache.
+function spcoaNBM292Live(data,requested){if(!data)return;if(!requested){if(data.ptypeRequested)spcoaL3Data=spcoaNBM292Remember({...data,ptypeRequested:false,nbm:null,nbmPending:false,nbmRetryAt:0,version:++spcoaL3Version});return}if(!data.ptypeRequested){data=spcoaL3Data=spcoaNBM292Remember({...data,ptypeRequested:true,nbm:null,nbmPending:false,nbmRetryAt:0,version:++spcoaL3Version})}if(data.nbm||data.nbmPending||Date.now()<(data.nbmRetryAt||0))return;data.nbmPending=true;spcoaNBM292.get(data.scan.date.getTime()).then(nbm=>{if(spcoaL3Data!==data||spcoaRadarPlayback.active||!spcoaReadRadarPrefs().nexradPtype)return;if(nbm){spcoaL3Data=spcoaNBM292Remember({...data,nbm,nbmPending:false,version:++spcoaL3Version});spcoaRadarSchedule(20)}else{data.nbmPending=false;data.nbmRetryAt=Date.now()+60000}}).finally(()=>{data.nbmPending=false})}
+window.__SPCOA_NBM_PTYPE_STATE=()=>({build:'V292',prefs:spcoaReadRadarPrefs(),displayed:spcoaNBM292Displayed(),cache:spcoaNBM292.stats(),activeKey:!__MP_CHILD?null:spcoaRadarActiveKey});
+
 async function spcoaL3TileBytes(url,signal){
     const match=/^spcoa-level3-n0b:\/\/tile\/(\d+)\/(\d+)\/(\d+)\/(\d+)$/.exec(url);
     if(!match)throw new Error("Invalid N0B tile request");
     const z=Number(match[1]),tx=Number(match[2]),ty=Number(match[3]),version=Number(match[4]);
-    const data=spcoaL3Data;
+    const data=spcoaNBM292Versions.get(version)||spcoaL3Data;
     if(!data||data.version!==version)throw new Error("N0B scan changed while drawing");
     if(signal?.aborted)throw new DOMException("Cancelled","AbortError");
     // Immutable archive filename, not the transient protocol version, is
     // the identity of a scan. Reuse numerical radar PNGs on subsequent loops.
-    const cacheKey=data.filename?`${data.site}|${data.filename}|${z}|${tx}|${ty}`:null;
+    const cacheKey=data.filename?`${data.site}|${data.filename}|${spcoaNBM292Tag(data)}|${z}|${tx}|${ty}`:null;
     const cached=cacheKey?spcoaRadarN0bPngBytes.get(cacheKey):null;
     if(cached)return cached.slice(0);
     const scan=data.scan,size=SPCOA_L3_TILE_SIZE,n=2**z;
@@ -3342,8 +3408,9 @@ async function spcoaL3TileBytes(url,signal){
                 const raw=radial.bins[gate];
                 if(raw<=1)continue; // no data/no return
                 const dbz=(raw-2)*0.5-32;
-                const color=spcoaRadarOriginalColorRamp(dbz);
+                let color=spcoaRadarOriginalColorRamp(dbz);
                 if(!color)continue;
+                if(data.nbm)color=spcoaNBM292Color(data,lon/toRad,lat/toRad,dbz,color);
                 pixels[out]=color[0];pixels[out+1]=color[1];
                 pixels[out+2]=color[2];pixels[out+3]=color[3];
             }
@@ -3379,7 +3446,7 @@ if(__MP_CHILD)spcoaL3InstallProtocol();
 
 
 const SPCOA_RADAR_DEFAULTS = Object.freeze({enabled:false,opacity:85,mode:"mosaic",site:"KLNX",aboveFills:false,
-    ptypeEnabled:true,ptypeOpacity:65});
+    ptypeEnabled:true,ptypeOpacity:65,nexradPtype:false});
 let spcoaRadarOverride = null;
 function spcoaValidateRadarPrefs(value) {
     const v = value && typeof value === "object" ? value : {};
@@ -3393,6 +3460,7 @@ function spcoaValidateRadarPrefs(value) {
         // Off reproduces the V161 native-MapLibre radar rendering and layering.
         aboveFills: v.aboveFills === true,
         ptypeEnabled: v.ptypeEnabled !== false,
+        nexradPtype: v.nexradPtype === true,
         ptypeOpacity: Number.isFinite(Number(v.ptypeOpacity))
             ? Math.max(0,Math.min(100,Math.round(Number(v.ptypeOpacity)))) : 65
     };
@@ -3435,6 +3503,9 @@ function spcoaSyncRadarControls() {
     if(siteRow)siteRow.style.display=showNearest?"flex":"none";
     if(catalogStatus)catalogStatus.style.display=showNearest?"block":"none";
     if(modeHint)modeHint.style.display=showNearest?"block":"none";
+    const displayRow=document.getElementById('spcoa-nexrad-display-row'),display=document.getElementById('spcoa-nexrad-display');
+    if(displayRow)displayRow.style.display=showNearest?'flex':'none';
+    if(display){display.value=p.nexradPtype?'ptype':'base';display.disabled=!showNearest;}
     if(toggle && toggle!==document.activeElement)toggle.checked=p.enabled;
     if(opacity && opacity!==document.activeElement)opacity.value=p.opacity;
     if(opacity)opacity.disabled=!p.enabled;
@@ -3449,7 +3520,7 @@ function spcoaSaveRadarPrefs(value,broadcast=true) {
     const previous=spcoaReadRadarPrefs();
     const next=spcoaValidateRadarPrefs(value);
     if(__MP_CHILD && typeof spcoaRadarPlaybackStop==="function" &&
-       (!next.enabled || previous.mode!==next.mode || previous.site!==next.site)){
+       (!next.enabled || previous.mode!==next.mode || previous.site!==next.site || previous.nexradPtype!==next.nexradPtype)){
         spcoaRadarPlaybackStop(true);
     }
     // A change of radar mode or selected manual site invalidates any station
@@ -3506,6 +3577,8 @@ function spcoaInstallRadarControls() {
         const opt=document.createElement("option");opt.value=value;opt.textContent=title;mode.appendChild(opt);
     }
     modeLabel.appendChild(mode);
+    const displayRow=document.createElement('label');displayRow.id='spcoa-nexrad-display-row';displayRow.style.cssText='display:none;align-items:center;justify-content:space-between;gap:8px;';displayRow.textContent='Radar display';
+    const display=document.createElement('select');display.id='spcoa-nexrad-display';display.style.cssText='max-width:66%;font-size:11px;';for(const [value,label] of [['base','Base Reflectivity'],['ptype','Reflectivity + Precipitation Type']]){const o=document.createElement('option');o.value=value;o.textContent=label;display.appendChild(o)}displayRow.appendChild(display);
     const modeHint=document.createElement("div");
     modeHint.id="spcoa-radar-right-click-hint";
     modeHint.style.cssText="font-size:11px;line-height:1.5;color:#c5e2f2;";
@@ -3559,9 +3632,9 @@ function spcoaInstallRadarControls() {
     polarModeNote.id="spcoa-polar-mode-note";
     polarModeNote.style.cssText="display:none;color:#b9d6e6;font-size:10px;line-height:1.5;padding:7px;border:1px solid #47647a;border-radius:4px;";
     polarModeNote.textContent="Observed MRMS reflectivity colored by HRRR precipitation-type guidance, not direct surface observations. Unclassified echoes are hidden; use National Mosaic for complete radar coverage.";
-    panel.append(heading,description,toggleLabel,modeLabel,modeHint,siteLabel,catalogStatus,opacityRow,opacity,polarModeNote,placementLabel,placementHint,radarValid);
+    panel.append(heading,description,toggleLabel,modeLabel,displayRow,modeHint,siteLabel,catalogStatus,opacityRow,opacity,polarModeNote,placementLabel,placementHint,radarValid);
     const changed=()=>spcoaSaveRadarPrefs({enabled:toggle.checked,mode:mode.value,site:site.value,
-        opacity:opacity.value,aboveFills:mode.value==="mrms_polar"?spcoaReadRadarPrefs().aboveFills:placementToggle.checked});
+        opacity:opacity.value,nexradPtype:display.value==="ptype",aboveFills:mode.value==="mrms_polar"?spcoaReadRadarPrefs().aboveFills:placementToggle.checked});
     toggle.addEventListener("change",changed);
     mode.addEventListener("change",changed);
     placementToggle.addEventListener("change",changed);
@@ -5881,6 +5954,7 @@ if (!__MP_CHILD) {
             hostBuild:SPCOA_VIEWER_BUILD,
             childState:(()=>{try{return childDoc()?.defaultView?.__spcoaRadarAutoState?.()||null;}
                 catch(e){return {error:String(e.message||e)};}})(),
+            nbmState:(()=>{try{return childDoc()?.defaultView?.__SPCOA_NBM_PTYPE_STATE?.()||null;}catch(e){return {error:String(e.message||e)};}})(),
             mrmsState:(()=>{try{return childDoc()?.defaultView?.__SPCOA_MRMS_PTYPE_STATE?.()||null;}catch(e){return {error:String(e.message||e)};}})(),
             receivedState:spcoaHostRadarSnapshots.get(activePanel)||null,
             lastCamera:spcoaHostRadarCameras.get(activePanel)||null,
@@ -13668,7 +13742,7 @@ function spcoaRadarPlaybackSource(frame){
     const stamp=frame.time?spcoaRadarPlaybackStamp(frame.time):"m"+frame.offset;
     const custom=a.mode==="mosaic"&&!a.relative&&spcoaRadarPaletteEnabled;
     const key="playback|"+a.mode+"|"+(a.site||"CONUS")+"|"+stamp+"|"+(custom?"custom":"source")+
-        (a.relative?"|refresh"+a.relativeEpoch:"");
+        (a.relative?"|refresh"+a.relativeEpoch:"")+(a.mode==="auto"?"|"+spcoaNBM292Tag(spcoaL3Data):"");
     const tiles=a.mode==="auto"
         ? [`${SPCOA_L3_PROTOCOL}://tile/{z}/{x}/{y}/${spcoaL3Data.version}`]
         : a.relative
@@ -14111,7 +14185,10 @@ async function spcoaRadarPlaybackShow(index){
                 while(a.cache.size>2)a.cache.delete(a.cache.keys().next().value);
             }
             if(token!==a.token)return;
-            spcoaL3Data={site:a.site,filename:frame.key,scan,version:++spcoaL3Version};
+            const ptypeRequested=spcoaReadRadarPrefs().nexradPtype;
+            const nbm=ptypeRequested?await spcoaNBM292.get(scan.date.getTime()):null;
+            if(token!==a.token)return;
+            spcoaL3Data=spcoaNBM292Remember({site:a.site,filename:frame.key,scan,ptypeRequested,nbm,version:++spcoaL3Version});
             frame.time=scan.date;
         }
         if(token!==a.token)return;
@@ -14514,9 +14591,19 @@ function spcoaRadarValidLabel(p,site,singleReady){
     return "National Mosaic · "+(spcoaObsRecent(spcoaRadarMosaicTime,1)?"Latest: "+spcoaObsFormat(spcoaRadarMosaicTime):
         spcoaRadarMosaicTimeChecked?"Live · time unavailable":"Checking time...");
 }
+function spcoaNBM292UpdateLegend(){
+    if(!__MP_CHILD)return;const root=spcoaPolarLegendElement();if(!root)return;
+    if(spcoaReadRadarPrefs().mode==='mrms_polar')return;
+    const active=!!spcoaNBM292Displayed()&&spcoaReadRadarPrefs().enabled&&spcoaReadRadarPrefs().mode==='auto';
+    root.style.display=active?'flex':'none';root.setAttribute('aria-label','Estimated NBM precipitation type colored by observed reflectivity (dBZ)');
+    const rain=root.querySelector('[data-ptype-category="rain"]');if(rain)rain.textContent='Rain';
+    root.title='NBM estimate; unclassified or weak echoes retain standard base colors.';
+    let note=root.querySelector('#spcoa-nbm292-legend-note');if(!note){note=document.createElement('div');note.id='spcoa-nbm292-legend-note';note.style.cssText='font-size:9px;text-align:center;flex:none;line-height:1.15;';note.textContent='NBM estimate; unknown = base colors';root.append(note)}note.style.display=active?'block':'none';
+}
 function spcoaRadarSetValidText(p,site,singleReady){
+    spcoaNBM292UpdateLegend();
     const node=document.getElementById('spcoa-radar-valid');
-    if(node){const text=spcoaRadarValidLabel(p,site,singleReady);if(node.textContent!==text)node.textContent=text;}
+    if(node){const text=spcoaRadarValidLabel(p,site,singleReady)+spcoaNBM292Label();if(node.textContent!==text)node.textContent=text;}
 }
 let spcoaRadarActiveKey=null;
 let spcoaRadarReady=false;
@@ -14987,6 +15074,8 @@ function spcoaPolarLegendElement(){
 function spcoaPolarUpdateLegend(){
     const element=spcoaPolarLegendElement();
     if(element){
+        const nbmNote=element.querySelector("#spcoa-nbm292-legend-note");if(nbmNote)nbmNote.style.display="none";
+        element.setAttribute("aria-label","MRMS intensity-colored precipitation-type reflectivity scale in dBZ");
         element.style.display=spcoaReadRadarPrefs().enabled &&
             spcoaReadRadarPrefs().mode==="mrms_polar"?"flex":"none";
         const label=element.querySelector('[data-ptype-category="rain"]');
@@ -15123,7 +15212,7 @@ async function spcoaPolarWaitForMapImage(timeoutMs=65000){
         throw new Error("MRMS 4-type image unavailable: "+(spcoaPolarError||"no current image"));
 }
 function spcoaPolarDrawExportLegend(ctx,outW,mapH,mapY=0){
-    if(!spcoaReadRadarPrefs().enabled||spcoaReadRadarPrefs().mode!=="mrms_polar" || outW<520)return;
+    if(!spcoaReadRadarPrefs().enabled||(spcoaReadRadarPrefs().mode!=="mrms_polar"&&!spcoaNBM292Displayed()) || outW<520)return;
     const fullH=Math.min(mapH-16,680),blockH=fullH/4,swatchW=Math.max(9,Math.round(outW/180));
     const tickFont=Math.max(10,Math.round(outW/200)),labelFont=Math.max(10,Math.round(outW/190));
     const right=outW-12,top=mapY+Math.max(8,(mapH-fullH)/2),x=right-64;
@@ -15141,7 +15230,7 @@ function spcoaPolarDrawExportLegend(ctx,outW,mapH,mapY=0){
             topY+(h*i/6)));
         ctx.save();ctx.translate(x+13,topY+h/2);ctx.rotate(-Math.PI/2);
         ctx.textAlign="center";ctx.font=`bold ${labelFont}px Arial,sans-serif`;
-        const min=Number(spcoaPolarManifest?.rain_min_dbz??5);
+        const min=spcoaNBM292Displayed()?5:Number(spcoaPolarManifest?.rain_min_dbz??5);
         ctx.fillText(category.key==="rain"&&min>5?`Rain ≥${min} dBZ`:category.label,0,0);ctx.restore();
     });ctx.restore();
 }
@@ -15370,8 +15459,9 @@ function spcoaRadarRefresh(){
             : "Downloading "+radarSite+" N0B scan...");
         return;
     }
+    if(wantsSingle)spcoaNBM292Live(spcoaL3Data,p.nexradPtype);
     const usePalette=!wantsSingle && spcoaRadarPaletteEnabled;
-    const key=wantsSingle ? "n0b|"+radarSite+"|"+spcoaL3Data.version :
+    const key=wantsSingle ? "n0b|"+radarSite+"|"+spcoaL3Data.version+"|"+spcoaNBM292Tag(spcoaL3Data) :
         "iem-n0q|"+(usePalette?"custom":spcoaRadarMode)+"|"+bucket;
     try{
         if(key!==spcoaRadarActiveKey || !map.getLayer(SPCOA_RADAR_LAYER_ID)){
@@ -15411,6 +15501,7 @@ function spcoaRadarRefresh(){
                 paint:{"raster-opacity":p.opacity/100,"raster-opacity-transition":{"duration":0,"delay":0},"raster-fade-duration":0}
             },spcoaRadarBeforeLayerId());
             spcoaRadarActiveKey=key;
+            spcoaNBM292UpdateLegend();
         }else{
             map.setPaintProperty(SPCOA_RADAR_LAYER_ID,"raster-opacity",spcoaRadarTopReady?0:p.opacity/100);
             const before=spcoaRadarBeforeLayerId();
@@ -15549,7 +15640,7 @@ window.addEventListener("message",event=>{
 window.addEventListener("storage",event=>{
     if(event.key===SPCOA_RADAR_PREFS_KEY){
         spcoaRadarOverride=null;
-        if(spcoaRadarPlayback.active && (!spcoaReadRadarPrefs().enabled||spcoaReadRadarPrefs().mode!==spcoaRadarPlayback.mode))spcoaRadarPlaybackStop(true);
+        if(spcoaRadarPlayback.active && (!spcoaReadRadarPrefs().enabled||spcoaReadRadarPrefs().mode!==spcoaRadarPlayback.mode||(spcoaRadarPlayback.mode==="auto"&&!!spcoaL3Data?.ptypeRequested!==spcoaReadRadarPrefs().nexradPtype)))spcoaRadarPlaybackStop(true);
         spcoaSyncRadarControls();spcoaRadarSchedule();
         spcoaV287RefreshCityContrast();
         if(spcoaRadarPlayback.active)spcoaRadarTopSchedule(60);
@@ -29125,7 +29216,7 @@ function spcoaConciseObservationFooterItems() {
             } else {
                 stamp = validTime ? `Valid: ${validTime}` : "observation time unavailable";
             }
-            result.push({text: `${label} ${stamp}`, color: null});
+            result.push({text: `${label} ${stamp}`+spcoaNBM292Label(), color: null});
         } else {
             // V205: MRMS live WMS has no verified per-layer scan timestamp.
             // Never label an IEM mosaic time as the MRMS observation time.
@@ -29153,7 +29244,7 @@ function spcoaConciseObservationFooterItems() {
                     activeMatch?.[1] === site && spcoaL3ScanIsUsable(spcoaL3Data);
                 result.push({
                     text: "0.5° Base Reflectivity Valid: " +
-                        (correctScan ? spcoaObsFormat(spcoaL3Data.scan.date) : "time unavailable"),
+                        (correctScan ? spcoaObsFormat(spcoaL3Data.scan.date) : "time unavailable")+spcoaNBM292Label(),
                     color: null
                 });
             } else {
@@ -30538,7 +30629,7 @@ window.setInterval(()=>{if (!document.hidden) spcoaV120UpdateStatus();},60000);
             return {png:out.toDataURL("image/png"),mapH,legendPng:studioLegend?.toDataURL("image/png")||null,legendSpec,legendX,legendY,
                 analysisIso,footerItems,observationItems:spcoaConciseObservationFooterItems(),radarLegend:spcoaReadRadarPrefs().enabled&&spcoaReadRadarPrefs().mode==="mrms_polar",
                 radarLegendSpec:map.getLayer(SPCOA_RADAR_LAYER_ID)?spcoaV240RadarLegendSpec(spcoaReadRadarPrefs(),spcoaRadarActiveKey):null,
-                mrmsLegendSpec:spcoaPolarSourceReady()?{rainMin:Number(spcoaPolarManifest?.rain_min_dbz??5),categories:SPCOA_POLAR_CATEGORIES.map(category=>({key:category.key,label:category.label,stops:SPCOA_POLAR_COLORS[category.key].map(stop=>[...stop])}))}:null};
+                mrmsLegendSpec:(spcoaPolarSourceReady()||spcoaNBM292Displayed())?{rainMin:spcoaNBM292Displayed()?5:Number(spcoaPolarManifest?.rain_min_dbz??5),categories:SPCOA_POLAR_CATEGORIES.map(category=>({key:category.key,label:category.label,stops:SPCOA_POLAR_COLORS[category.key].map(stop=>[...stop])}))}:null};
         }
         return out.toDataURL("image/png");
     };
