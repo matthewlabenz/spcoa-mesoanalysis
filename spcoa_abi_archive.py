@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SPCOA V258: rolling GOES-East ABI archive with transient IEM recovery.
+"""SPCOA V259: rolling GOES-East ABI archive with transient IEM recovery.
 
 Install: python -m pip install requests Pillow boto3
 Local test (default; no AWS access): python spcoa_abi_archive.py --band 13
@@ -33,7 +33,7 @@ import requests
 from PIL import Image
 
 UTC = timezone.utc
-ROOT = 'https://mesonet.agron.iastate.edu'
+ROOT = 'https://iem.weather.im'
 WMS = ROOT + '/cgi-bin/wms/goes_east.cgi'
 BOUNDS = [-125.0, 24.0, -66.0, 50.0]  # W, S, E, N
 WIDTH = 2400
@@ -362,6 +362,7 @@ def run_archive(store, bands, workers, capture_fn=capture, *,
     attempts = {b: 0 for b in bands}
     added = skipped = uploaded_bytes = 0
     log(f'GOES-East | {WIDTH} x {HEIGHT} | bands={",".join(bands)} | workers={workers}')
+    log(f'IEM source: {ROOT}')
     log(f'IEM recovery: up to {max_attempts} capture attempts/band | '
         f'serial retries | soft budget={retry_budget:g}s from run start')
 
