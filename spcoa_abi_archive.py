@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""SPCOA V257: rolling GOES-East ABI archive from IEM current WMS.
+"""SPCOA V258: rolling GOES-East ABI archive with transient IEM recovery.
 
 Install: python -m pip install requests Pillow boto3
 Local test (default; no AWS access): python spcoa_abi_archive.py --band 13
 All bands locally: python spcoa_abi_archive.py
 Publish once to S3: python spcoa_abi_archive.py --publish
+Optional: --allow-partial returns success for a committed partial run with
+only transient IEM failures remaining; GitHub still receives a warning.
+Recovery defaults: up to 5 total capture attempts per band, first pass
+parallel and subsequent passes serial, with a 210-second soft retry budget.
 Offline tests: python spcoa_abi_archive.py --self-test
 
 Run once per five minutes externally. Use ONE writer (workflow concurrency).
@@ -37,6 +41,9 @@ INTERVAL = 5
 KEEP = 24
 HISTORY_MINUTES = 120
 MAX_METADATA_AGE = 30
+MAX_CAPTURE_ATTEMPTS = 5
+RETRY_BUDGET_SECONDS = 210
+RETRYABLE_HTTP = {408, 425, 429, 500, 502, 503, 504}
 SCHEMA = 'spcoa-abi-archive-v1'
 NAMES = ['Blue Visible', 'Red Visible', 'Veggie Near-IR', 'Cirrus Near-IR',
          'Snow/Ice Near-IR', 'Cloud Particle Size', 'Shortwave Infrared',
@@ -331,44 +338,118 @@ class S3Store:
         return self.url('manifest.json')
 
 
-def run_archive(store, bands, workers, capture_fn=capture):
+def retryable_capture_error(exc):
+    """Retry only transient IEM failures; do not retry invalid data or S3 errors."""
+    if isinstance(exc, requests.exceptions.SSLError):
+        return False
+    if isinstance(exc, (requests.exceptions.ConnectionError,
+                        requests.exceptions.Timeout,
+                        requests.exceptions.ChunkedEncodingError)):
+        return True
+    if isinstance(exc, requests.exceptions.HTTPError):
+        return exc.response is not None and exc.response.status_code in RETRYABLE_HTTP
+    return False
+
+
+def run_archive(store, bands, workers, capture_fn=capture, *,
+                max_attempts=MAX_CAPTURE_ATTEMPTS,
+                retry_budget=RETRY_BUDGET_SECONDS, allow_partial=False):
     start = time.perf_counter()
+    deadline = start + retry_budget
     m = store.read()  # Abort before downloading or writing if manifest cannot be read.
     old = all_paths(m)
     outcomes = {}
-    added = skipped = failed = 0
-    uploaded_bytes = 0
+    attempts = {b: 0 for b in bands}
+    added = skipped = uploaded_bytes = 0
     log(f'GOES-East | {WIDTH} x {HEIGHT} | bands={",".join(bands)} | workers={workers}')
+    log(f'IEM recovery: up to {max_attempts} capture attempts/band | '
+        f'serial retries | soft budget={retry_budget:g}s from run start')
+
+    def capture_failed(b, exc):
+        transient = retryable_capture_error(exc)
+        outcomes[b] = {'status': 'failed', 'detail': str(exc),
+                       'stage': 'capture', 'retryable': transient,
+                       'attempts': attempts[b]}
+        label = 'RETRYABLE' if transient else 'FAIL'
+        log(f'B{b} {label} (capture attempt {attempts[b]}/{max_attempts}): {exc}')
+
+    def accept(b, result, reason):
+        nonlocal added, skipped, uploaded_bytes
+        if result is None:
+            outcomes[b] = {'status': 'skipped', 'detail': reason, 'attempts': attempts[b]}
+            skipped += 1
+            log(f'B{b} SKIP: {reason}')
+            return
+        # S3/local write failures are NOT IEM failures. Never mask them as retries.
+        try:
+            f, raw = result
+            store.put_image(f['image_path'], raw)
+            f['url'] = store.url(f['image_path'])
+            frames = m['bands'][b]['frames']
+            m['bands'][b]['frames'] = retain(frames + [f])
+            outcomes[b] = {'status': 'added', 'detail': f['provider_reported_utc'],
+                           'attempts': attempts[b]}
+            added += 1
+            uploaded_bytes += len(raw)
+            log(f'B{b} ADD: {f["provider_reported_utc"]} | {len(raw)/1e6:.3f} MB')
+        except Exception as exc:
+            outcomes[b] = {'status': 'failed', 'detail': str(exc), 'stage': 'publish',
+                           'retryable': False, 'attempts': attempts[b]}
+            log(f'B{b} PUBLISH FAIL: {exc}')
+
+    # First pass: request all selected bands, retaining the existing parallelism.
     with cf.ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(capture_fn, b, m['bands'][b]['frames']): b for b in bands}
+        futures = {}
+        for b in bands:
+            attempts[b] += 1
+            futures[pool.submit(capture_fn, b, m['bands'][b]['frames'])] = b
         for future in cf.as_completed(futures):
             b = futures[future]
             try:
                 result, reason = future.result()
-                if result is None:
-                    outcomes[b] = {'status': 'skipped', 'detail': reason}
-                    skipped += 1
-                    log(f'B{b} SKIP: {reason}')
-                    continue
-                f, raw = result
-                store.put_image(f['image_path'], raw)
-                f['url'] = store.url(f['image_path'])
-                frames = m['bands'][b]['frames']
-                m['bands'][b]['frames'] = retain(frames + [f])
-                outcomes[b] = {'status': 'added', 'detail': f['provider_reported_utc']}
-                added += 1
-                uploaded_bytes += len(raw)
-                log(f'B{b} ADD: {f["provider_reported_utc"]} | {len(raw)/1e6:.3f} MB')
             except Exception as exc:
-                # Preserve earlier good frames when an individual band fails.
-                failed += 1
-                outcomes[b] = {'status': 'failed', 'detail': str(exc)}
-                log(f'B{b} FAIL: {exc}')
+                capture_failed(b, exc)
+            else:
+                accept(b, result, reason)
+
+    # Recover only failed transient captures, in round-robin order, one band at
+    # a time. Each capture creates a new HTTP session and rereads live metadata;
+    # never reuse a potentially stale WMS timestamp or retry successful uploads.
+    for round_number in range(2, max_attempts + 1):
+        pending = [b for b in bands if outcomes[b]['status'] == 'failed'
+                   and outcomes[b].get('retryable') and attempts[b] < max_attempts]
+        if not pending:
+            break
+        delay = min(2 ** (round_number - 1), 16)
+        if time.perf_counter() + delay >= deadline:
+            log('IEM recovery budget exhausted; retaining prior frames.')
+            break
+        log(f'IEM RECOVERY PASS {round_number}/{max_attempts} | '
+            f'bands={",".join(pending)} | waiting {delay}s | workers=1')
+        time.sleep(delay)
+        for b in pending:
+            if time.perf_counter() >= deadline:
+                log('IEM recovery budget exhausted; retaining prior frames.')
+                break
+            attempts[b] += 1
+            try:
+                result, reason = capture_fn(b, m['bands'][b]['frames'])
+            except Exception as exc:
+                capture_failed(b, exc)
+            else:
+                accept(b, result, reason)
+        if time.perf_counter() >= deadline:
+            break
+
+    failed_bands = [b for b in bands if outcomes[b]['status'] == 'failed']
+    failed = len(failed_bands)
+    recovered = sum(attempts[b] > 1 and outcomes[b]['status'] != 'failed' for b in bands)
+    committed = False
     if added or (old and skipped):
         # Publish once AFTER successful image uploads, BEFORE any deletes.
         m['generated_utc'] = iso(now())
         m['last_run'] = {'requested_bands': bands, 'added': added, 'skipped': skipped,
-                         'failed': failed, 'outcomes': outcomes}
+                         'failed': failed, 'outcomes': outcomes, 'recovered': recovered}
         for b in BANDS:
             band = m['bands'][b]
             band['frame_count'] = len(band['frames'])
@@ -376,6 +457,7 @@ def run_archive(store, bands, workers, capture_fn=capture):
                                                     if band['frames'] else None)
         validate_manifest(m)
         store.commit(m)  # If this fails, no pruning occurs.
+        committed = True
         live = all_paths(m)
         deleted = store.prune(live, old - live)
         log(f'Manifest: {store.location()} | deleted {deleted} expired/orphan image(s)')
@@ -384,21 +466,31 @@ def run_archive(store, bands, workers, capture_fn=capture):
     retained = sum(len(m['bands'][b]['frames']) for b in BANDS)
     stored = sum(f['bytes'] for b in BANDS for f in m['bands'][b]['frames'])
     log('\n' + '='*70)
-    log(f'Added: {added} | skipped: {skipped} | failed: {failed}')
+    log(f'Added: {added} | skipped: {skipped} | failed: {failed} | recovered: {recovered}')
     for b in BANDS:
         fs = m['bands'][b]['frames']
         latest = fs[-1]['provider_reported_utc'] if fs else 'none'
         log(f'B{b}: {len(fs):2d}/{KEEP} frames | latest provider time: {latest}')
     log(f'Retained: {retained}/{16*KEEP} frames | {stored/1e6:.3f} MB')
     log(f'New image data: {uploaded_bytes/1e6:.3f} MB | elapsed: {time.perf_counter()-start:.2f} s')
-    # Nonzero on any failure, even when other bands successfully publish.
-    return 1 if failed else 0
+    if failed:
+        label = 'PARTIAL PUBLISH' if committed else 'RUN INCOMPLETE (manifest unchanged)'
+        message = f'{label}: remaining failed bands {",".join(failed_bands)}'
+        log(message)
+        if os.getenv('GITHUB_ACTIONS') == 'true':
+            log(f'::warning::{message}')
+        # Default remains strict, so persistent outages do not silently turn green.
+        # Opt in only for a successful commit with transient IEM errors remaining.
+        if allow_partial and committed and all(outcomes[b].get('retryable') for b in failed_bands):
+            return 0
+        return 1
+    return 0
 
 
 def self_test():
     """Offline fixture test: retention, duplicate slots, pixel checks and manifest order."""
     from contextlib import redirect_stdout
-    from unittest.mock import Mock
+    from unittest.mock import Mock, patch
     start = datetime(2026, 1, 1, tzinfo=UTC)
     def fixture(b, i):
         dt = start + timedelta(minutes=5*i)
@@ -441,6 +533,66 @@ def self_test():
             raise ValueError('synthetic metadata failure')
         assert run_archive(LocalStore(tmp), ['13'], 1, broken) == 1
         assert (Path(tmp)/'manifest.json').read_bytes() == saved
+    # Recover transient errors, but do not repeat successes or permanent errors.
+    with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()), patch('time.sleep'):
+        calls = {b: 0 for b in ['01', '02', '03', '04']}
+        def intermittent(b, fs):
+            calls[b] += 1
+            if b == '01' and calls[b] < 3:
+                raise requests.exceptions.ConnectionError('network unreachable')
+            if b == '03':
+                raise requests.exceptions.Timeout('persistent timeout')
+            if b == '04':
+                raise ValueError('invalid metadata')
+            return fixture(b, 0), 'new'
+        assert run_archive(LocalStore(tmp), list(calls), 4, intermittent) == 1
+        assert calls == {'01': 3, '02': 1, '03': 5, '04': 1}
+        m = LocalStore(tmp).read()
+        assert m['last_run']['added'] == 2
+        assert m['last_run']['recovered'] == 1
+        assert m['last_run']['failed'] == 2
+        assert len(m['bands']['01']['frames']) == 1
+        # Existing images survive a subsequent entirely failed run.
+        saved = (Path(tmp)/'manifest.json').read_bytes()
+        def disconnected(b, fs):
+            raise requests.exceptions.ConnectionError('network unreachable')
+        assert run_archive(LocalStore(tmp), ['01', '02'], 2, disconnected,
+                           max_attempts=2, allow_partial=True) == 1
+        assert (Path(tmp)/'manifest.json').read_bytes() == saved
+        def partial(b, fs):
+            if b == '01':
+                raise requests.exceptions.ConnectionError('network unreachable')
+            return fixture(b, 1), 'new'
+        assert run_archive(LocalStore(tmp), ['01', '02'], 2, partial,
+                           max_attempts=2, allow_partial=True) == 0
+        m = LocalStore(tmp).read()
+        assert len(m['bands']['01']['frames']) == 1
+        assert len(m['bands']['02']['frames']) == 2
+        assert m['last_run']['failed'] == 1
+        # No recovery starts once the soft budget is exhausted.
+        before = calls['03']
+        assert run_archive(LocalStore(tmp), ['03'], 1, intermittent, retry_budget=0) == 1
+        assert calls['03'] == before + 1
+        # Permanent publish errors must remain failures even with allow_partial.
+        failing_store = LocalStore(tmp)
+        real_put = failing_store.put_image
+        def fail_one_upload(rel, raw):
+            if rel.startswith('B01/'):
+                raise OSError('synthetic publish error')
+            real_put(rel, raw)
+        failing_store.put_image = fail_one_upload
+        assert run_archive(failing_store, ['01', '02'], 2,
+                           lambda b, fs: (fixture(b, 2), 'new'), allow_partial=True) == 1
+        m = LocalStore(tmp).read()
+        outcome = m['last_run']['outcomes']['01']
+        assert outcome['stage'] == 'publish' and outcome['attempts'] == 1
+        assert len(m['bands']['01']['frames']) == 1
+    for status in [429, 503, 404]:
+        response = requests.Response()
+        response.status_code = status
+        exc = requests.exceptions.HTTPError(response=response)
+        assert retryable_capture_error(exc) == (status != 404)
+    assert not retryable_capture_error(requests.exceptions.SSLError('bad certificate'))
     # Simulated S3 contract: conditional manifest update and namespace isolation.
     store = S3Store.__new__(S3Store)
     store.bucket = 'test'; store.prefix = 'spcoa/satellite/abi/v1/'
@@ -458,23 +610,35 @@ def self_test():
     assert store.s3.delete_objects.call_args.kwargs['Delete']['Objects'] == [{'Key': store.prefix + path}]
     log('PASS: PNG validation, decoded-pixel hashing, five-minute slot filtering, 24-frame retention,')
     log('      local cleanup, duplicate/failure preservation, simulated S3 conditional writes and cleanup scope.')
+    log('PASS: transient recovery, attempt cap, retry budget, partial-publish policy, permanent failures,')
+    log('      no repeated successful captures, and preservation of previously archived images.')
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--band', type=int, choices=range(1,17), help='test one band; default is all 16')
     ap.add_argument('--workers', type=int, default=4, choices=range(1,5), help='parallel download workers (1–4)')
+    ap.add_argument('--attempts', type=int, default=MAX_CAPTURE_ATTEMPTS, choices=range(1, 6),
+                    help='total capture attempts per band (1–5; default 5)')
+    ap.add_argument('--retry-budget-seconds', type=int, default=RETRY_BUDGET_SECONDS,
+                    help='soft elapsed-time limit for starting recovery attempts (default 210)')
+    ap.add_argument('--allow-partial', action='store_true',
+                    help='exit 0 for a committed run with only transient IEM failures remaining')
     ap.add_argument('--output-dir', default='abi_archive_local', help='persistent local archive for non-publish tests')
     ap.add_argument('--publish', action='store_true', help='explicitly enable real S3 writes/deletes')
     ap.add_argument('--self-test', action='store_true', help='offline tests; no IEM or AWS access')
     args = ap.parse_args(argv)
+    if args.retry_budget_seconds < 0:
+        ap.error('--retry-budget-seconds must be nonnegative')
     if args.self_test:
         self_test()
         return 0
     bands = [f'{args.band:02d}'] if args.band else BANDS[:]
     store = S3Store() if args.publish else LocalStore(args.output_dir)
     log('MODE: ' + ('S3 PUBLISH (real writes/deletes in dedicated ABI prefix)' if args.publish else 'LOCAL ONLY (no AWS access)'))
-    return run_archive(store, bands, min(args.workers, len(bands)))
+    return run_archive(store, bands, min(args.workers, len(bands)),
+                       max_attempts=args.attempts, retry_budget=args.retry_budget_seconds,
+                       allow_partial=args.allow_partial)
 
 
 if __name__ == '__main__':
